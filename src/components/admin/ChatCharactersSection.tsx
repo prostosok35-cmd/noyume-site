@@ -1,0 +1,191 @@
+import { useState, useEffect, useCallback } from 'react';
+import { Plus, Pencil, Trash2, MessageCircle, Sparkles } from 'lucide-react';
+import {
+  adminApi,
+  type ChatCharacterRow,
+} from '@/utils/admin';
+import RecordModal, { ConfirmDelete, StatusBadge, LoadingSpinner, ErrorDisplay, EmptyState } from '@/components/admin/RecordModal';
+
+/**
+ * Ростер чат-персонажей. Персона — промпт на сервере: пользовательWebsite
+ * видит только имя/аватар/tagline. Категория sfw|adult: 18+ карточки
+ * в чате заперты, пока не включён взрослый режим.
+ */
+const fields = [
+  { key: 'name', label: 'Name', type: 'text' as const, placeholder: 'NoYume-chan' },
+  { key: 'tagline', label: 'Tagline (visible in list)', type: 'text' as const, placeholder: 'Ночная чародейка на твоей частоте' },
+  { key: 'avatar_url', label: 'Avatar URL', type: 'text' as const, placeholder: 'https://...' },
+  {
+    key: 'category',
+    label: 'Category',
+    type: 'select' as const,
+    options: [
+      { value: 'sfw', label: 'SFW' },
+      { value: 'adult', label: '18+ (locked without adult mode)' },
+    ],
+  },
+  { key: 'description', label: 'Description (shown on profile page)', type: 'textarea' as const, placeholder: 'Кто она, характер, почему интересно разговориться…' },
+  { key: 'system_prompt', label: 'Persona prompt (sent by server)', type: 'textarea' as const, placeholder: 'Ты — ролевой собеседник… держись в образе…' },
+  { key: 'sort_order', label: 'Sort Order', type: 'number' as const },
+  { key: 'is_active', label: 'Active', type: 'checkbox' as const },
+];
+
+export default function ChatCharactersSection() {
+  const [rows, setRows] = useState<ChatCharacterRow[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [showModal, setShowModal] = useState(false);
+  const [editing, setEditing] = useState<ChatCharacterRow | null>(null);
+  const [deleteId, setDeleteId] = useState<string | null>(null);
+
+  const fetchRows = useCallback(async () => {
+    setLoading(true);
+    setError('');
+    try {
+      const data = await adminApi.list('chat_characters');
+      setRows(data as unknown as ChatCharacterRow[]);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to load chat characters');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    fetchRows();
+  }, [fetchRows]);
+
+  const handleSave = async (record: Record<string, unknown>) => {
+    if (editing) {
+      await adminApi.update('chat_characters', editing.id, record);
+    } else {
+      await adminApi.create('chat_characters', record);
+    }
+    await fetchRows();
+  };
+
+  const handleDelete = async () => {
+    if (!deleteId) return;
+    try {
+      await adminApi.delete('chat_characters', deleteId);
+      await fetchRows();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Delete failed');
+    }
+    setDeleteId(null);
+  };
+
+  const handleToggleActive = async (row: ChatCharacterRow) => {
+    setError('');
+    try {
+      await adminApi.update('chat_characters', row.id, { is_active: !row.is_active });
+      await fetchRows();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Update failed');
+    }
+  };
+
+  return (
+    <div>
+      <div className="flex items-center justify-between mb-4">
+        <div>
+          <h2 className="font-display text-lg font-bold text-white flex items-center gap-2">
+            <MessageCircle size={18} className="text-yume-300" />
+            Chat Characters
+          </h2>
+          <p className="text-sm text-graphite-400 mt-1">
+            Ростер чата. Персоны хранятся скрыто, пользователь видит только имя/tagline/аватар.
+          </p>
+        </div>
+        <button
+          onClick={() => {
+            setEditing(null);
+            setShowModal(true);
+          }}
+          className="btn-primary text-sm"
+        >
+          <Plus size={16} />
+          New Character
+        </button>
+      </div>
+
+      {error && <ErrorDisplay message={error} />}
+
+      {loading ? (
+        <LoadingSpinner />
+      ) : rows.length === 0 ? (
+        <EmptyState message="No chat characters yet — создать первого" />
+      ) : (
+        <div className="space-y-2">
+          {rows.map((row) => (
+            <div
+              key={row.id}
+              className="flex items-center gap-3 p-3 rounded-xl bg-graphite-900/50 border border-white/5 hover:border-white/10 transition-colors"
+            >
+              <div className="w-10 h-10 rounded-lg overflow-hidden border border-white/10 shrink-0 flex items-center justify-center bg-graphite-800">
+                {row.avatar_url ? (
+                  <img src={row.avatar_url} alt={row.name} className="w-full h-full object-cover" />
+                ) : (
+                  <Sparkles size={14} className="text-graphite-500" />
+                )}
+              </div>
+              <div className="flex-1 min-w-0">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="font-medium text-white truncate">{row.name}</span>
+                  <StatusBadge active={row.is_active} />
+                  {row.category === 'adult' && (
+                    <span className="rounded px-1.5 py-0.5 text-[10px] font-bold bg-red-500/80 text-white">18+</span>
+                  )}
+                </div>
+                {row.tagline && (
+                  <span className="text-sm text-graphite-500 truncate block">{row.tagline}</span>
+                )}
+              </div>
+              <div className="flex items-center gap-1">
+                <button
+                  onClick={() => handleToggleActive(row)}
+                  className="px-3 py-1.5 rounded-lg text-xs font-medium text-graphite-300 hover:text-white hover:bg-white/5 transition-colors"
+                >
+                  {row.is_active ? 'Deactivate' : 'Activate'}
+                </button>
+                <button
+                  onClick={() => {
+                    setEditing(row);
+                    setShowModal(true);
+                  }}
+                  className="p-2 rounded-lg text-graphite-400 hover:text-white hover:bg-white/5 transition-colors"
+                >
+                  <Pencil size={16} />
+                </button>
+                <button
+                  onClick={() => setDeleteId(row.id)}
+                  className="p-2 rounded-lg text-graphite-400 hover:text-red-400 hover:bg-white/5 transition-colors"
+                >
+                  <Trash2 size={16} />
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {showModal && (
+        <RecordModal
+          title={editing ? 'Edit Chat Character' : 'New Chat Character'}
+          fields={fields}
+          initial={editing ? (editing as unknown as Record<string, unknown>) : undefined}
+          onSave={handleSave}
+          onClose={() => setShowModal(false)}
+        />
+      )}
+
+      {deleteId && (
+        <ConfirmDelete
+          message="Delete this chat character? Existing conversations keep local history but the roster entry disappears."
+          onConfirm={handleDelete}
+          onCancel={() => setDeleteId(null)}
+        />
+      )}
+    </div>
+  );
+}

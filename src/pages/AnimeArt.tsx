@@ -1,0 +1,80 @@
+import { useState, useRef } from 'react';
+import { artworks, type ArtFilterCategory, type ArtCategory } from '@/data/content';
+import { useRouter } from '@/router/Router';
+import { useLang } from '@/context/LanguageContext';
+import ArtworkCard from '@/components/ArtworkCard';
+
+export default function AnimeArt() {
+  const { navigate } = useRouter();
+  const { t } = useLang();
+  const [filter, setFilter] = useState<ArtFilterCategory>('All');
+  const scrollRef = useRef<HTMLDivElement>(null);
+
+  const filterLabels: Record<ArtFilterCategory, string> = {
+    All: t.animeart.filters.all,
+    Latest: t.animeart.filters.latest,
+    Characters: t.animeart.filters.characters,
+    'Pack Preview': t.animeart.filters.packPreview,
+    Wallpapers: t.animeart.filters.wallpapers,
+    Original: t.animeart.filters.original,
+  };
+
+  const filters: ArtFilterCategory[] = [
+    'All',
+    'Latest',
+    'Characters',
+    'Pack Preview',
+    'Wallpapers',
+    'Original',
+  ];
+
+  const filtered =
+    filter === 'All'
+      ? artworks
+      : artworks.filter((a) => a.category === (filter as ArtCategory));
+
+  return (
+    <div className="relative z-10 px-3 sm:px-5 lg:px-7 pt-24 pb-12">
+      <div className="max-w-8xl mx-auto">
+        {/* Compact header — filter chips double as the page title context */}
+        <div
+          ref={scrollRef}
+          className="reveal flex gap-2 mb-6 overflow-x-auto pb-2 -mx-3 px-3 sm:mx-0 sm:px-0 sm:flex-wrap scrollbar-hide"
+          style={{ scrollbarWidth: 'none' }}
+        >
+          {filters.map((f) => (
+            <button
+              key={f}
+              onClick={() => setFilter(f)}
+              className={`px-4 py-2 rounded-full text-sm font-medium whitespace-nowrap transition-all duration-200 shrink-0 ${
+                filter === f
+                  ? 'bg-white text-graphite-950'
+                  : 'border border-white/10 text-graphite-300 hover:text-white hover:border-white/25'
+              }`}
+            >
+              {filterLabels[f]}
+            </button>
+          ))}
+        </div>
+
+        {/* Pinterest masonry feed */}
+        <div className="columns-2 md:columns-3 lg:columns-4 xl:columns-5 [column-fill:_balance] gap-3 sm:gap-4">
+          {filtered.map((art) => (
+            <div key={art.id} className="break-inside-avoid mb-3 sm:mb-4">
+              <ArtworkCard
+                artwork={art}
+                onClick={() => navigate('artwork-detail', { id: art.id })}
+              />
+            </div>
+          ))}
+        </div>
+
+        {filtered.length === 0 && (
+          <p className="text-center text-graphite-400 py-20">
+            {t.animeart.empty}
+          </p>
+        )}
+      </div>
+    </div>
+  );
+}
