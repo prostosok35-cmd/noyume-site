@@ -64,7 +64,11 @@ export default function AiAssistantSection({ worlds, onApplied }: AiAssistantSec
     let alive = true;
     fetchAllowedModels()
       .then((list) => {
-        if (alive) setPlanModel((cur) => (cur && list.includes(cur) ? cur : list[0] ?? ''));
+        if (!alive) return;
+        // AllowedModel — объекты: сравниваем и берём по .id.
+        setPlanModel((cur) =>
+          cur && list.some((m) => m.id === cur) ? cur : (list.find((m) => !m.adult) ?? list[0])?.id ?? '',
+        );
       })
       .catch(() => {/* белый список подтянется позже — проверка в generate */});
     return () => {

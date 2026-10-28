@@ -3,8 +3,10 @@ import { AppearanceProvider } from '@/context/AppearanceContext';
 import { LanguageProvider } from '@/context/LanguageContext';
 import { YumeProvider } from '@/context/YumeContext';
 import { AdultModeProvider } from '@/context/AdultModeContext';
+import { CatalogProvider } from '@/context/CatalogContext';
 import { RouterProvider, useRouter } from '@/router/Router';
 import Background from '@/components/Background';
+import ErrorBoundary from '@/components/ErrorBoundary';
 import Navbar from '@/components/Navbar';
 import Footer from '@/components/Footer';
 import AppearancePanel from '@/components/AppearancePanel';
@@ -87,7 +89,10 @@ function AppContent() {
     <>
       <Background />
       <Navbar onOpenAppearance={() => setAppearanceOpen(true)} />
-      <main className="min-h-screen">{renderPage()}</main>
+      <main className="relative z-10 min-h-screen">
+        {/* Ошибка страницы не должна гасить весь сайт в чёрный экран. */}
+        <ErrorBoundary key={route}>{renderPage()}</ErrorBoundary>
+      </main>
       <Footer />
       <AppearancePanel
         open={appearanceOpen}
@@ -103,9 +108,11 @@ function App() {
       <LanguageProvider>
         <YumeProvider>
           <AdultModeProvider>
-            <RouterProvider>
-              <AppContent />
-            </RouterProvider>
+            <CatalogProvider>
+              <RouterProvider>
+                <AppContent />
+              </RouterProvider>
+            </CatalogProvider>
           </AdultModeProvider>
         </YumeProvider>
       </LanguageProvider>

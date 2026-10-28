@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
-import { Lock, LogOut, Globe2, Users, Image, Package, ArrowLeft, Wand2, KeyRound, MessageCircle, Boxes, Home } from 'lucide-react';
+import { Lock, LogOut, Globe2, Users, Image, Package, ArrowLeft, ArrowRight, Wand2, KeyRound, MessageCircle, Boxes, Home, Activity } from 'lucide-react';
 import { useRouter } from '@/router/Router';
 import {
   getAdminPassword,
@@ -17,8 +17,115 @@ import AiAssistantSection from '@/components/admin/AiAssistantSection';
 import AiProviderSection from '@/components/admin/AiProviderSection';
 import ChatCharactersSection from '@/components/admin/ChatCharactersSection';
 import AiModelsSection from '@/components/admin/AiModelsSection';
+import AiUsageSection from '@/components/admin/AiUsageSection';
 
-type Section = 'worlds' | 'characters' | 'images' | 'products' | 'assistant' | 'ai' | 'chat' | 'models';
+type Section = 'worlds' | 'characters' | 'images' | 'products' | 'assistant' | 'ai' | 'chat' | 'models' | 'usage';
+
+/** Выбор мира перед Characters (если пришли напрямую в сайдбаре). */
+function WorldPicker({ worlds, onPick }: { worlds: WorldRow[]; onPick: (w: WorldRow) => void }) {
+  return (
+    <div>
+      <h2 className="font-display text-lg font-bold text-white mb-4">Choose a world</h2>
+      {worlds.length === 0 ? (
+        <p className="text-sm text-graphite-400">No worlds yet — create one in the Worlds tab.</p>
+      ) : (
+        <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-2">
+          {worlds.map((w) => (
+            <button
+              key={w.id}
+              onClick={() => onPick(w)}
+              className="flex items-center gap-3 p-3 rounded-xl bg-graphite-900/50 border border-white/5 hover:border-white/15 transition-colors text-left"
+            >
+              <div className="flex-1 min-w-0">
+                <div className="font-medium text-white truncate">{w.name}</div>
+                <div className="text-sm text-graphite-500">/{w.slug}</div>
+              </div>
+              <ArrowRight size={16} className="text-graphite-500 shrink-0" />
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Выбор персонажа перед Images/Products (если пришли напрямую). */
+function CharacterPicker({ onPick }: { onPick: (c: CharacterRow) => void }) {
+  const [worldsList, setWorldsList] = useState<WorldRow[]>([]);
+  const [selectedWorldId, setSelectedWorldId] = useState<string | null>(null);
+  const [charactersList, setCharactersList] = useState<CharacterRow[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    let alive = true;
+    adminApi
+      .list('worlds')
+      .then((data) => alive && setWorldsList((data as unknown as WorldRow[]) ?? []))
+      .catch(() => alive && setError('Failed to load worlds'));
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!selectedWorldId) return;
+    let alive = true;
+    setLoading(true);
+    setError('');
+    adminApi
+      .list('characters', { world_id: selectedWorldId })
+      .then((data) => alive && setCharactersList((data as unknown as CharacterRow[]) ?? []))
+      .catch((err) => alive && setError(err instanceof Error ? err.message : 'Failed to load characters'))
+      .finally(() => alive && setLoading(false));
+    return () => {
+      alive = false;
+    };
+  }, [selectedWorldId]);
+
+  return (
+    <div>
+      <h2 className="font-display text-lg font-bold text-white mb-4">Choose a character</h2>
+      {error && <ErrorDisplay message={error} />}
+      <select
+        value={selectedWorldId ?? ''}
+        onChange={(e) => setSelectedWorldId(e.target.value || null)}
+        className="w-full max-w-sm px-4 py-2.5 rounded-xl bg-graphite-900 border border-white/10 text-white text-sm mb-4 focus:outline-none focus:border-yume-400/60"
+      >
+        <option value="">— Select a world —</option>
+        {worldsList.map((w) => (
+          <option key={w.id} value={w.id}>
+            {w.name}
+          </option>
+        ))}
+      </select>
+      {loading ? (
+        <LoadingSpinner />
+      ) : charactersList.length === 0 ? (
+        <p className="text-sm text-graphite-400">
+          {selectedWorldId ? 'No characters in this world yet.' : 'Pick a world to list its characters.'}
+        </p>
+      ) : (
+        <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-2">
+          {charactersList.map((c) => (
+            <button
+              key={c.id}
+              onClick={() => onPick(c)}
+              className="flex items-center gap-3 p-3 rounded-xl bg-graphite-900/50 border border-white/5 hover:border-white/15 transition-colors text-center"
+            >
+              <div className="flex-1 min-w-0 text-left">
+                <div className="font-medium text-white truncate">{c.name}</div>
+                <div className="text-sm text-graphite-500">/{c.slug}</div>
+              </div>
+              <ArrowRight size={16} className="text-graphite-500 shrink-0" />
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+import { LoadingSpinner, ErrorDisplay } from '@/components/admin/RecordModal';
 
 export default function Admin() {
   const [password, setPassword] = useState('');
@@ -34,7 +141,14 @@ export default function Admin() {
     const stored = getAdminPassword();
     if (stored) {
       setAuthed(true);
+      // Пароль уже в сессии: список миров обязан загрузиться сам,
+      // иначе витрина админки выглядит пустой до следующего логина.
+      refreshWorlds().catch(() => {
+        clearAdminPassword();
+        setAuthed(false);
+      });
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const handleLogin = async (e: React.FormEvent) => {
@@ -141,6 +255,7 @@ export default function Admin() {
   const aiItems: { id: Section; label: string; icon: typeof Globe2 }[] = [
     { id: 'chat', label: 'Chat Characters', icon: MessageCircle },
     { id: 'models', label: 'AI Models', icon: Boxes },
+    { id: 'usage', label: 'Расход AI', icon: Activity },
     { id: 'assistant', label: 'AI Assistant', icon: Wand2 },
     { id: 'ai', label: 'AI Provider', icon: KeyRound },
   ];
@@ -155,20 +270,15 @@ export default function Admin() {
       </span>
       {items.map((item) => {
         const Icon = item.icon;
-        const disabled =
-          (item.id === 'characters' && !selectedWorld) ||
-          (item.id === 'images' && !selectedCharacter) ||
-          (item.id === 'products' && !selectedCharacter);
+        // Все секции кликабельны всегда: если мир/персонаж ещё не выбран,
+        // внутри секции показывается выбор (world/character picker).
         return (
           <button
             key={item.id}
-            onClick={() => !disabled && setSection(item.id)}
-            disabled={disabled}
+            onClick={() => setSection(item.id)}
             className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-medium transition-all whitespace-nowrap ${
               section === item.id
                 ? 'bg-yume-500/20 text-yume-100 border border-yume-400/40'
-                : disabled
-                ? 'text-graphite-600 border border-white/5 cursor-not-allowed'
                 : 'text-graphite-300 hover:text-white hover:bg-white/5 border border-white/10'
             }`}
           >
@@ -181,7 +291,7 @@ export default function Admin() {
   );
 
   return (
-    <div className="min-h-screen pt-16 pb-20">
+    <div className="min-h-screen pt-24 pb-20">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         {/* Header */}
         <div className="flex items-center justify-between mb-6">
@@ -230,7 +340,7 @@ export default function Admin() {
         </div>
 
         {/* Back navigation */}
-        {section !== 'worlds' && section !== 'assistant' && section !== 'ai' && section !== 'chat' && section !== 'models' && (
+        {(section === 'characters' || section === 'images' || section === 'products') && selectedWorld && (
           <button
             onClick={() => {
               if (section === 'characters') {
@@ -257,6 +367,8 @@ export default function Admin() {
             <ChatCharactersSection />
           ) : section === 'models' ? (
             <AiModelsSection />
+          ) : section === 'usage' ? (
+            <AiUsageSection />
           ) : (
             <>
               {section === 'worlds' && (
@@ -269,21 +381,37 @@ export default function Admin() {
               }}
             />
           )}
-          {section === 'characters' && selectedWorld && (
-            <CharactersSection
-              world={selectedWorld}
-              onSelectCharacter={(c) => {
-                setSelectedCharacter(c);
-                setSection('images');
-              }}
-            />
-          )}
-          {section === 'images' && selectedCharacter && (
-            <ImagesSection character={selectedCharacter} />
-          )}
-          {section === 'products' && selectedCharacter && (
-            <ProductsSection character={selectedCharacter} />
-          )}
+          {section === 'characters' &&
+            (selectedWorld ? (
+              <CharactersSection
+                world={selectedWorld}
+                onSelectCharacter={(c) => {
+                  setSelectedCharacter(c);
+                  setSection('images');
+                }}
+              />
+            ) : (
+              <WorldPicker
+                worlds={worlds}
+                onPick={(w) => setSelectedWorld(w)}
+              />
+            ))}
+          {section === 'images' &&
+            (selectedCharacter ? (
+              <ImagesSection character={selectedCharacter} />
+            ) : (
+              <CharacterPicker
+                onPick={(c) => setSelectedCharacter(c)}
+              />
+            ))}
+          {section === 'products' &&
+            (selectedCharacter ? (
+              <ProductsSection character={selectedCharacter} />
+            ) : (
+              <CharacterPicker
+                onPick={(c) => setSelectedCharacter(c)}
+              />
+            ))}
             </>
           )}
         </div>

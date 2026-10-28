@@ -14,11 +14,18 @@ interface AdminRequest {
   filter?: Record<string, unknown>;
   id?: string;
   records?: Array<Record<string, unknown>>;
+  /** Для action === "ai-usage": день YYYY-MM-DD (по умолчанию сегодня UTC). */
+  day?: string;
+  /** Для action === "upload-media": имя файла и base64-тело. */
+  fileName?: string;
+  contentType?: string;
+  dataBase64?: string;
 }
 
 const TABLES = [
   "chat_characters",
   "ai_models",
+  "ai_settings", // single-row: тумблер auto_check правится из AI Models
   "worlds",
   "characters",
   "images",
@@ -27,6 +34,14 @@ const TABLES = [
   "product_includes",
   "product_previews",
 ];
+
+/** Разрешённые к изменению колонки ai_settings (больше опасности нет). */
+const AI_SETTINGS_COLUMNS = new Set(["auto_check", "system_prompt", "allowed_models"]);
+
+/** Разрешённые форматы обложек и лимит (2 МБ достаточно для cover/avatars). */
+const ALLOWED_IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
+const MAX_IMAGE_BYTES = 2 * 1024 * 1024;
+const COVERS_BUCKET = "covers";
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -73,7 +88,11 @@ Deno.serve(async (req: Request) => {
       if (!table || !TABLES.includes(table)) {
         return errorResponse("Invalid table", 400);
       }
-      let query = admin.from(table).select("*").order("sort_order", { ascending: true });
+      // ai_settings — single-row без sort_order, сортировать нечем.
+      let query = admin.from(table).select("*");
+      if (table !== "ai_settings") {
+        query = query.order("sort_order", { ascending: true });
+      }
       if (filter) {
         for (const [key, value] of Object.entries(filter)) {
           query = query.eq(key, value);
@@ -113,6 +132,23 @@ Deno.serve(async (req: Request) => {
       }
       if (!id) return errorResponse("Missing id", 400);
       if (!record) return errorResponse("Missing record", 400);
+      // ai_settings — единственная строка (id = true); остальное — uuid с
+      // собственными id, фильтрация по id уже достаточна.
+      if (table === "ai_settings") {
+        const cleaned: Record<string, unknown> = {};
+        for (const [k, v] of Object.entries(record)) {
+          if (AI_SETTINGS_COLUMNS.has(k)) cleaned[k] = v;
+        }
+        if (Object.keys(cleaned).length === 0) return errorResponse("No updatable columns", 400);
+        const { data, error } = await admin
+          .from(table)
+          .update(cleaned)
+          .eq("id", true)
+          .select("*")
+          .single();
+        if (error) return errorResponse(error.message, 500);
+        return jsonResponse(data);
+      }
       const { data, error } = await admin
         .from(table)
         .update(record)
@@ -134,6 +170,98 @@ Deno.serve(async (req: Request) => {
       return jsonResponse({ success: true });
     }
 
+    /** Загрузка обложки/аватара в Storage-бакет covers. Файл кладёт
+     * service_role; путь = `${table}/${timestamp}-${random}${ext}`;
+     * бакет публичный — клиент после аплоада получает stable URL.
+     */
+    /** Временная генерация пользователя: в приватный бакет user-uploads
+     * и запись в user_files с TTL (по умолчанию 7 дней). Файл стирается
+     * cron-очисткой, а не остаётся в каталоге навсегда. */
+    if (action === "upload-user-media") {
+      const { fileName, contentType, dataBase64, deviceKey, prompt, modelLabel, chargedY, ttlDays } = body;
+      if (!fileName || !contentType || !dataBase64) {
+        return errorResponse("Missing fileName, contentType or dataBase64", 400);
+      }
+      if (!deviceKey || typeof deviceKey !== "string" || deviceKey.length > 200) {
+        return errorResponse("Missing or invalid deviceKey", 400);
+      }
+      if (!ALLOWED_IMAGE_TYPES.has(contentType)
+        && contentType !== "video/mp4"
+        && contentType !== "audio/mpeg"
+        && contentType !== "audio/wav") {
+        return errorResponse("Только PNG/JPEG/WebP/GIF/MP4/MP3/WAV", 400);
+      }
+      const raw = dataBase64.includes(",") ? dataBase64.split(",")[1] : dataBase64;
+      const binary = atob(raw);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+      if (bytes.byteLength === 0) return errorResponse("Empty file", 400);
+      /** Лимит временных файлов: 20 МБ (большие видео резки резать на провайдере). */
+      if (bytes.byteLength > 20 * 1024 * 1024) {
+        return errorResponse("Файл больше 20 МБ", 400);
+      }
+      const ext = contentType === "image/png" ? ".png"
+        : contentType === "image/jpeg" ? ".jpg"
+        : contentType === "image/webp" ? ".webp"
+        : contentType === "video/mp4" ? ".mp4"
+        : contentType === "audio/mpeg" ? ".mp3"
+        : contentType === "audio/wav" ? ".wav" : ".bin";
+      const ttl = Number.isFinite(Number(ttlDays)) && Number(ttlDays) > 0 && Number(ttlDays) <= 90
+        ? Number(ttlDays)
+        : 7;
+      const path = `user-uploads/${deviceKey.slice(0, 36)}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}${ext}`;
+      const { error: upErr } = await admin.storage
+        .from("user-uploads")
+        .upload(path, bytes, { contentType, upsert: false });
+      if (upErr) return errorResponse(upErr.message, 500);
+      const expiresAt = new Date(Date.now() + ttl * 24 * 60 * 60 * 1000).toISOString();
+      const { data: rec, error: recErr } = await admin.from("user_files").insert({
+        device_key: deviceKey,
+        kind:
+          contentType.startsWith("image/") ? "image"
+          : contentType.startsWith("video/") ? "video"
+          : "audio",
+        storage_path: path,
+        mime_type: contentType,
+        size_bytes: bytes.byteLength,
+        prompt: typeof prompt === "string" ? prompt.slice(0, 500) : "",
+        model_label: typeof modelLabel === "string" ? modelLabel.slice(0, 120) : "",
+        charged_y: Number.isFinite(Number(chargedY)) ? Math.floor(Number(chargedY)) : 0,
+        expires_at: expiresAt,
+      }).select("*").single();
+      if (recErr) return errorResponse(recErr.message, 500);
+      return jsonResponse(rec);
+    }
+
+    if (action === "upload-media") {
+      const { fileName, contentType, dataBase64 } = body;
+      if (!fileName || !contentType || !dataBase64) {
+        return errorResponse("Missing fileName, contentType or dataBase64", 400);
+      }
+      if (!ALLOWED_IMAGE_TYPES.has(contentType)) {
+        return errorResponse("Только PNG, JPEG, WebP или GIF", 400);
+      }
+      // dataBase64 — "data:image/png;base64,...." или чистый base64.
+      const raw = dataBase64.includes(",") ? dataBase64.split(",")[1] : dataBase64;
+      const binary = atob(raw);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+      if (bytes.byteLength === 0) return errorResponse("Empty file", 400);
+      if (bytes.byteLength > MAX_IMAGE_BYTES) {
+        return errorResponse("Файл больше 2 МБ — сожми картинку", 400);
+      }
+      const ext = contentType === "image/png" ? ".png"
+        : contentType === "image/jpeg" ? ".jpg"
+        : contentType === "image/webp" ? ".webp" : ".gif";
+      const path = `covers/${Date.now()}-${Math.random().toString(36).slice(2, 8)}${ext}`;
+      const { error: upErr } = await admin.storage
+        .from(COVERS_BUCKET)
+        .upload(path, bytes, { contentType, upsert: false });
+      if (upErr) return errorResponse(upErr.message, 500);
+      const { data: pub } = admin.storage.from(COVERS_BUCKET).getPublicUrl(path);
+      return jsonResponse({ url: pub.publicUrl });
+    }
+
     if (action === "replace_links") {
       const { table, filter, records } = body;
       if (!table || !TABLES.includes(table)) {
@@ -153,6 +281,148 @@ Deno.serve(async (req: Request) => {
         return jsonResponse(data);
       }
       return jsonResponse([]);
+    }
+
+    /** Список временных файлов владельца device_key (с подписи не выдаём —
+     * чтение через user-media edge-функцию). */
+    if (action === "list-user-files") {
+      const { deviceKey } = body;
+      if (!deviceKey || typeof deviceKey !== "string" || deviceKey.length > 200) {
+        return errorResponse("Missing or invalid deviceKey", 400);
+      }
+      const { data, error } = await admin
+        .from("user_files")
+        .select("id, kind, storage_path, mime_type, size_bytes, prompt, model_label, charged_y, created_at, expires_at")
+        .eq("device_key", deviceKey)
+        .is("deleted_at", null)
+        .order("created_at", { ascending: false });
+      if (error) return errorResponse(error.message, 500);
+      return jsonResponse(data);
+    }
+
+    /** Удалить временную генерацию владельца немедленно (как "пользователь удалил"). */
+    if (action === "delete-user-file") {
+      const { deviceKey, fileId } = body;
+      if (!deviceKey || !fileId) return errorResponse("Missing deviceKey or fileId", 400);
+      const { data: rec } = await admin
+        .from("user_files")
+        .select("id, storage_path")
+        .eq("device_key", deviceKey)
+        .eq("id", fileId)
+        .maybeSingle();
+      if (!rec) return errorResponse("File not found for this owner", 404);
+      await admin.storage.from("user-uploads").remove([rec.storage_path.replace(/^user-uploads\//, "")] as unknown as string[]);
+      await admin.from("user_files").delete().eq("device_key", deviceKey).eq("id", fileId);
+      return jsonResponse({ success: true });
+    }
+
+    /**
+     * Расход AI за сутки: срез по моделям, устройствам и видам генерации +
+     * итоги за последние 7 дней. Таблицу ai_usage пишет edge-функция
+     * ai-proxy, читать её анонимно нельзя (revoke у anon/authenticated),
+     * поэтому агрегируем здесь под ADMIN_PASSWORD.
+     */
+    if (action === "ai-usage") {
+      const wanted = typeof body.day === "string" ? body.day : "";
+      const day = /^\d{4}-\d{2}-\d{2}$/.test(wanted)
+        ? wanted
+        : new Date().toISOString().slice(0, 10);
+      const since = new Date(new Date(`${day}T00:00:00Z`).getTime() - 6 * 86400000)
+        .toISOString()
+        .slice(0, 10);
+
+      const [dayRes, weekRes] = await Promise.all([
+        admin
+          .from("ai_usage")
+          .select("device_key, ip, kind, model, requests, updated_at")
+          .eq("day", day),
+        admin
+          .from("ai_usage")
+          .select("day, requests")
+          .gte("day", since)
+          .lte("day", day),
+      ]);
+      if (dayRes.error) return errorResponse(dayRes.error.message, 500);
+      if (weekRes.error) return errorResponse(weekRes.error.message, 500);
+
+      interface UsageRow {
+        device_key: string;
+        ip: string;
+        kind: string;
+        model: string | null;
+        requests: number;
+        updated_at: string;
+      }
+      const rows = (dayRes.data ?? []) as UsageRow[];
+
+      const byModel = new Map<string, { kind: string; model: string; requests: number; devices: number }>();
+      const byKind = new Map<string, { kind: string; model: string; requests: number }>();
+      const byDevice = new Map<
+        string,
+        { device_key: string; ip: string; requests: number; kinds: Record<string, number>; last_update: string }
+      >();
+      const networks = new Set<string>();
+      let total = 0;
+
+      for (const row of rows) {
+        const model = row.model ?? "";
+        const n = Number(row.requests) || 0;
+        total += n;
+        networks.add(row.ip);
+
+        const mKey = `${row.kind}\u0000${model}`;
+        const m = byModel.get(mKey) ?? { kind: row.kind, model, requests: 0, devices: 0 };
+        m.requests += n;
+        m.devices += 1;
+        byModel.set(mKey, m);
+
+        const k = byKind.get(row.kind) ?? { kind: row.kind, model: "", requests: 0 };
+        k.requests += n;
+        byKind.set(row.kind, k);
+
+        const d = byDevice.get(row.device_key) ?? {
+          device_key: row.device_key,
+          ip: row.ip,
+          requests: 0,
+          kinds: {} as Record<string, number>,
+          last_update: row.updated_at,
+        };
+        d.requests += n;
+        d.ip = row.ip;
+        d.kinds[row.kind] = (d.kinds[row.kind] ?? 0) + n;
+        if (row.updated_at > d.last_update) d.last_update = row.updated_at;
+        byDevice.set(row.device_key, d);
+      }
+
+      // Неделя: 7 точек, пустые дни — нули, чтобы график не «схлопывался».
+      const weekMap = new Map<string, number>();
+      for (const w of (weekRes.data ?? []) as Array<{ day: string; requests: number }>) {
+        weekMap.set(w.day, (weekMap.get(w.day) ?? 0) + (Number(w.requests) || 0));
+      }
+      const week: Array<{ day: string; requests: number }> = [];
+      for (let i = 6; i >= 0; i--) {
+        const d = new Date(new Date(`${day}T00:00:00Z`).getTime() - i * 86400000)
+          .toISOString()
+          .slice(0, 10);
+        week.push({ day: d, requests: weekMap.get(d) ?? 0 });
+      }
+
+      const sortDesc = <T extends { requests: number }>(list: T[]) =>
+        list.sort((a, b) => b.requests - a.requests);
+
+      return jsonResponse({
+        day,
+        totals: {
+          requests: total,
+          devices: byDevice.size,
+          models: byModel.size,
+          networks: networks.size,
+        },
+        byKind: sortDesc([...byKind.values()]),
+        byModel: sortDesc([...byModel.values()]),
+        byDevice: sortDesc([...byDevice.values()]).slice(0, 100),
+        week,
+      });
     }
 
     return errorResponse("Unknown action", 400);

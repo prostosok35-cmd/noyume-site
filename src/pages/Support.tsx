@@ -1,5 +1,10 @@
-import { Heart, ExternalLink, Sparkles, Rocket, Palette } from 'lucide-react';
+import { Heart, ExternalLink, Sparkles, Rocket, Palette, Send, MessageCirclePlus } from 'lucide-react';
 import { useLang } from '@/context/LanguageContext';
+
+/** Ссылки обратной связи. Ядро — Telegram: чат предложений и личка владельца. */
+export const FEEDBACK_CHAT_URL = 'https://t.me/noyume'; // TODO: заменить на реальный чат «Предложи улучшения»
+export const FEEDBACK_DM_URL = 'https://t.me/noyume'; // TODO: личка владельца — заменить позже
+const YOOMONEY_URL = 'https://yoomoney.ru/to/41001234567890'; // TODO: реальный номер кошелька
 
 export default function Support() {
   const { t } = useLang();
@@ -47,14 +52,56 @@ export default function Support() {
             <span>{(goal - current).toLocaleString('ru-RU')} ₽ {t.support.toGo}</span>
           </div>
 
-          <button className="btn-primary w-full mt-6">
+          <a
+            href={YOOMONEY_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="btn-primary w-full mt-6 flex items-center justify-center gap-2"
+          >
             <Heart size={16} />
             {t.support.supportBtn}
             <ExternalLink size={14} />
-          </button>
+          </a>
           <p className="mt-3 text-xs text-graphite-500 text-center">
             {t.support.demoNote}
           </p>
+        </div>
+
+        {/* Обратная связь: чат предложений + личка (Telegram) */}
+        <div className="reveal card p-6 mt-6">
+          <div className="flex items-center gap-3 mb-1">
+            <div className="p-2 rounded-xl bg-yume-500/15 border border-yume-400/20 text-yume-300">
+              <Send size={18} />
+            </div>
+            <h2 className="font-semibold text-white">{t.support.feedbackTitle}</h2>
+          </div>
+          <p className="text-sm text-graphite-400 mb-4">{t.support.feedbackDesc}</p>
+          <div className="grid sm:grid-cols-2 gap-3">
+            <a
+              href={FEEDBACK_CHAT_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="flex items-center gap-3 px-4 py-3 rounded-xl border border-white/10 bg-graphite-900/50 hover:border-yume-400/40 hover:bg-graphite-900/70 transition-all"
+            >
+              <MessageCirclePlus size={18} className="text-yume-300 shrink-0" />
+              <span className="min-w-0">
+                <span className="block text-sm font-medium text-white">{t.support.feedbackChat}</span>
+                <span className="block text-xs text-graphite-500">{t.support.feedbackChatHint}</span>
+              </span>
+            </a>
+            <a
+              href={FEEDBACK_DM_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="flex items-center gap-3 px-4 py-3 rounded-xl border border-white/10 bg-graphite-900/50 hover:border-yume-400/40 hover:bg-graphite-900/70 transition-all"
+            >
+              <Send size={18} className="text-yume-300 shrink-0" />
+              <span className="min-w-0">
+                <span className="block text-sm font-medium text-white">{t.support.feedbackDm}</span>
+                <span className="block text-xs text-graphite-500">{t.support.feedbackDmHint}</span>
+              </span>
+            </a>
+          </div>
         </div>
 
         {/* Goals */}

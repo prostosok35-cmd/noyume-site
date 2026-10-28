@@ -11,7 +11,7 @@ interface CharactersSectionProps {
 const characterFields = [
   { key: 'name', label: 'Name', type: 'text' as const, placeholder: 'Chasca' },
   { key: 'slug', label: 'Slug', type: 'text' as const, placeholder: 'chasca' },
-  { key: 'cover_url', label: 'Cover URL', type: 'text' as const, placeholder: 'https://...' },
+  { key: 'cover_url', label: 'Cover', type: 'image' as const, mediaFolder: 'characters', placeholder: '/media/characters/moyo-nazvanie.png' },
   { key: 'description', label: 'Description', type: 'textarea' as const },
   { key: 'sort_order', label: 'Sort Order', type: 'number' as const },
   { key: 'is_active', label: 'Active', type: 'checkbox' as const },

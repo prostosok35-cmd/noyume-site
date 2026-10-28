@@ -1,12 +1,16 @@
 import { useState, useEffect, type ReactNode } from 'react';
-import { X } from 'lucide-react';
+import { ImagePlus, Loader2, X } from 'lucide-react';
+import { adminApi } from '@/utils/admin';
+import { mediaUrl } from '@/utils/media';
 
 interface Field {
   key: string;
   label: string;
-  type: 'text' | 'textarea' | 'number' | 'checkbox' | 'select';
+  type: 'text' | 'textarea' | 'number' | 'checkbox' | 'select' | 'image' | 'list';
   options?: { value: string; label: string }[];
   placeholder?: string;
+  /** Для type === 'image': к какому разделу привязать файл в Storage. */
+  mediaFolder?: string;
 }
 
 interface RecordModalProps {
@@ -21,6 +25,22 @@ export default function RecordModal({ title, fields, initial, onSave, onClose }:
   const [record, setRecord] = useState<Record<string, unknown>>(initial || {});
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  /** Загрузка обложки: спиннер на конкретном поле. */
+  const [uploadingKey, setUploadingKey] = useState<string | null>(null);
+
+  /** Выбор файла → admin-api.upload-media → URL в поле записи. */
+  const handleUpload = async (field: Field, file: File) => {
+    setError('');
+    setUploadingKey(field.key);
+    try {
+      const url = await adminApi.uploadMedia(file);
+      setRecord((cur) => ({ ...cur, [field.key]: url }));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Upload failed');
+    } finally {
+      setUploadingKey(null);
+    }
+  };
 
   useEffect(() => {
     const defaults: Record<string, unknown> = {};
@@ -29,6 +49,8 @@ export default function RecordModal({ title, fields, initial, onSave, onClose }:
         defaults[f.key] = initial[f.key];
       } else if (f.type === 'checkbox') {
         defaults[f.key] = false;
+      } else if (f.type === 'list') {
+        defaults[f.key] = [];
       } else if (f.type === 'number') {
         defaults[f.key] = 0;
       } else if (f.type === 'select' && f.options && f.options.length > 0) {
@@ -47,7 +69,14 @@ export default function RecordModal({ title, fields, initial, onSave, onClose }:
       const cleaned: Record<string, unknown> = {};
       for (const f of fields) {
         const val = record[f.key];
-        if (f.type === 'number') {
+        if (f.type === 'list') {
+          // Массив строк: в редакторе — текст, элементы разделены пустой строкой.
+          const text = Array.isArray(val) ? (val as unknown[]).map(String).join('\n\n') : String(val ?? '');
+          cleaned[f.key] = text
+            .split(/\n\s*\n/)
+            .map((s) => s.trim())
+            .filter(Boolean);
+        } else if (f.type === 'number') {
           cleaned[f.key] = val === '' || val === null ? 0 : Number(val);
         } else if (f.type === 'checkbox') {
           cleaned[f.key] = Boolean(val);
@@ -77,7 +106,68 @@ export default function RecordModal({ title, fields, initial, onSave, onClose }:
           {fields.map((f) => (
             <div key={f.key}>
               <label className="block text-sm font-medium text-graphite-300 mb-1.5">{f.label}</label>
-              {f.type === 'textarea' ? (
+              {f.type === 'image' ? (
+                <div className="space-y-2">
+                  {/* Превью текущего значения: видно, ЧТО стоит до и после */}
+                  {typeof record[f.key] === 'string' && record[f.key] ? (
+                    <img
+                      src={mediaUrl(record[f.key] as string)}
+                      alt={f.label}
+                      className="h-28 w-full rounded-lg border border-white/10 object-cover"
+                    />
+                  ) : (
+                    <div className="flex h-20 flex-col items-center justify-center rounded-lg border border-dashed border-white/15 text-xs text-graphite-500 px-3 text-center">
+                      <span>Обложка не задана</span>
+                      <span className="text-[10px] mt-1 text-graphite-600">
+                        Положи картинку в папку site-media/{f.mediaFolder}/ в проекте и впиши сюда /media/{f.mediaFolder ?? ''}/имя-файла.png
+                      </span>
+                    </div>
+                  )}
+                  <div className="flex items-center gap-2">
+                    <label className="btn-outline cursor-pointer text-xs py-2 px-3 inline-flex items-center gap-1.5">
+                      {uploadingKey === f.key ? (
+                        <Loader2 size={13} className="animate-spin" />
+                      ) : (
+                        <ImagePlus size={13} />
+                      )}
+                      {uploadingKey === f.key ? 'Загрузка…' : 'Загрузить файл'}
+                      <input
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp,image/gif"
+                        className="hidden"
+                        onChange={(e) => {
+                          const file = e.target.files?.[0];
+                          if (file) void handleUpload(f, file);
+                          e.target.value = ''; // повторный выбор того же файла работает
+                        }}
+                      />
+                    </label>
+                    <input
+                      type="text"
+                      value={(record[f.key] as string) ?? ''}
+                      onChange={(e) => setRecord({ ...record, [f.key]: e.target.value })}
+                      placeholder="https://... (или загрузи файл слева)"
+                      className="flex-1 px-3 py-2 rounded-lg bg-graphite-900 border border-white/10 text-white placeholder-graphite-500 focus:outline-none focus:border-yume-400/60 transition-colors text-xs"
+                    />
+                    {record[f.key] ? (
+                      <button
+                        onClick={() => setRecord({ ...record, [f.key]: '' })}
+                        className="text-graphite-400 hover:text-red-300"
+                        title="Убрать обложку"
+                      >
+                        <X size={14} />
+                      </button>
+                    ) : null}
+                  </div>
+                </div>
+              ) : f.type === 'list' ? (
+                <textarea                  value={Array.isArray(record[f.key]) ? (record[f.key] as unknown[]).map(String).join('\n\n') : ((record[f.key] as string) || '')}
+                  onChange={(e) => setRecord({ ...record, [f.key]: e.target.value })}
+                  placeholder={f.placeholder ?? 'Каждый элемент — абзац: элементы разделяются пустой строкой'}
+                  rows={4}
+                  className="w-full px-3 py-2 rounded-lg bg-graphite-900 border border-white/10 text-white placeholder-graphite-500 focus:outline-none focus:border-yume-400/60 transition-colors text-sm"
+                />
+              ) : f.type === 'textarea' ? (
                 <textarea
                   value={(record[f.key] as string) || ''}
                   onChange={(e) => setRecord({ ...record, [f.key]: e.target.value })}

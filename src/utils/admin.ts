@@ -1,4 +1,5 @@
 import supabase from '@/utils/supabase';
+import { prepareImageUpload } from '@/utils/imageFile';
 
 const ADMIN_PASSWORD_KEY = 'noyume_admin_password';
 
@@ -14,7 +15,7 @@ export function clearAdminPassword(): void {
   sessionStorage.removeItem(ADMIN_PASSWORD_KEY);
 }
 
-const FUNCTION_URL = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/admin-api`;
+export const FUNCTION_URL = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/admin-api`;
 
 async function adminCall(action: string, payload: Record<string, unknown> = {}): Promise<unknown> {
   const password = getAdminPassword();
@@ -114,6 +115,16 @@ export interface ChatCharacterRow {
   category: 'sfw' | 'adult';
   description: string | null;
   system_prompt: string;
+  /** Карточка JanitorAI-стиля. */
+  personality: string | null;
+  scenario: string | null;
+  first_message: string | null;
+  alt_greetings: string[] | null;
+  example_dialogue: string | null;
+  /** 0–100: как часто персонаж добавляет неожиданные ходы/эмоции. */
+  spontaneity: number | null;
+  mood: string | null;
+  unexpected_chance: number | null;
   sort_order: number;
   is_active: boolean;
   created_at: string;
@@ -122,20 +133,56 @@ export interface ChatCharacterRow {
 
 export interface AiModelRow {
   id: string;
-  kind: 'chat' | 'image' | 'image-edit' | 'video' | 'tts';
+  kind: 'chat' | 'image' | 'image-edit' | 'video' | 'tts' | 'music' | 'sfx';
   provider: string;
   api_id: string;
   display_label: string;
   rating: 'sfw' | 'adult';
   tier: 'free' | 'yume' | 'yumePro' | null;
   price_y: number;
-  price_unit: 'message' | 'image' | 'edit' | 'voice-200-chars' | 'video-quote';
+  price_unit:
+    | 'message'
+    | 'image'
+    | 'edit'
+    | 'voice-200-chars'
+    | 'video-quote'
+    | 'audio-quote'
+    | 'music-gen';
   active: boolean;
   inactive_reason: string | null;
   tags: string[];
+  /** Фон-проверка ai-health: unknown | ok | down. */
+  health_status: 'unknown' | 'ok' | 'down';
+  health_checked_at: string | null;
+  health_error: string | null;
   sort_order: number;
   created_at: string;
   updated_at: string;
+}
+
+/** Расход AI за сутки — агрегаты из таблицы ai_usage (action "ai-usage"). */
+export interface AiUsageSlice {
+  kind: string;
+  model: string;
+  requests: number;
+  devices?: number;
+}
+
+export interface AiUsageDevice {
+  device_key: string;
+  ip: string;
+  requests: number;
+  kinds: Record<string, number>;
+  last_update: string;
+}
+
+export interface AiUsageSnapshot {
+  day: string;
+  totals: { requests: number; devices: number; models: number; networks: number };
+  byKind: AiUsageSlice[];
+  byModel: AiUsageSlice[];
+  byDevice: AiUsageDevice[];
+  week: Array<{ day: string; requests: number }>;
 }
 
 export interface ProductPreviewLink {
@@ -167,6 +214,24 @@ export const adminApi = {
     filter: Record<string, unknown>,
     records: Array<Record<string, unknown>>
   ) => adminCall('replace_links', { table, filter, records }) as Promise<unknown>,
+
+  /** Расход AI: сутки (по умолчанию сегодня, UTC) + итоги за 7 дней. */
+  aiUsage: (day?: string) => adminCall('ai-usage', { day }) as Promise<AiUsageSnapshot>,
+
+  /** Загрузка обложки/аватара в Storage (бакет covers) через admin-api.
+   * Картинка сначала ужимается на клиенте (prepareImageUpload): фото с
+   * телефона иначе морозило вкладку, а сервер принимает ≤2 МБ.
+   * Ответ — { url } публичной ссылки. */
+  uploadMedia: async (file: File): Promise<string> => {
+    const prepared = await prepareImageUpload(file);
+    const result = (await adminCall('upload-media', {
+      fileName: prepared.fileName,
+      contentType: prepared.contentType,
+      dataBase64: prepared.dataUrl,
+    })) as { url?: string };
+    if (!result?.url) throw new Error('Сервер не вернул URL загруженного файла');
+    return result.url;
+  },
 };
 
 // --- Public read helpers (use anon key directly via supabase client) ---

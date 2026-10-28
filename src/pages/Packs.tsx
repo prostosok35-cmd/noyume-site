@@ -1,12 +1,15 @@
 import { ArrowRight, Users } from 'lucide-react';
 import { useRouter } from '@/router/Router';
 import { useLang } from '@/context/LanguageContext';
-import { worlds, getCharactersByWorld, type WorldId } from '@/data/content';
+import { useCatalog } from '@/context/CatalogContext';
+import { getCharactersByWorld, type WorldId } from '@/data/content';
 import SmartImage from '@/components/SmartImage';
 
 export default function Packs() {
   const { navigate } = useRouter();
   const { t } = useLang();
+  // Миры из БД (админка) с фолбэком на статику.
+  const { worlds, loading, error } = useCatalog();
 
   return (
     <div className="relative z-10 px-4 sm:px-6 lg:px-8 pt-24 pb-12">
@@ -21,9 +24,18 @@ export default function Packs() {
         </div>
 
         {/* Worlds grid */}
+        {error && (
+          <p className="text-sm text-amber-300 mb-4">Каталог недоступен ({error}) — показаны базовые миры.</p>
+        )}
+        {loading && !error ? (
+          <p className="text-graphite-500 text-sm">Загрузка миров…</p>
+        ) : worlds.length === 0 ? (
+          <p className="text-graphite-500">Миров пока нет.</p>
+        ) : (
         <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-5">
           {worlds.map((world, i) => {
-            const worldName = t.worlds[world.nameKey as keyof typeof t.worlds];
+            const worldName =
+              (t.worlds as Record<string, string>)[world.nameKey] ?? world.nameKey;
             const chars = getCharactersByWorld(world.id as WorldId);
             return (
               <div
@@ -37,7 +49,7 @@ export default function Packs() {
                 >
                   <div className="relative aspect-[16/9] overflow-hidden rounded-t-2xl">
                     <SmartImage
-                      src={chars[0]?.cover ?? ''}
+                      src={chars[0]?.cover ?? world.cover ?? ''} // персонаж → обложка мира
                       alt={worldName}
                       fallbackLabel={worldName}
                       className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
@@ -68,7 +80,8 @@ export default function Packs() {
               </div>
             );
           })}
-        </div>
+          </div>
+        )}
       </div>
     </div>
   );

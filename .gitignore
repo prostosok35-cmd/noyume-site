@@ -21,3 +21,11 @@ dist-ssr
 *.sln
 *.sw?
 .env
+
+# Локальный мусор разработки
+.cache/
+.tmp/
+screenshots/
+*.tsbuildinfo
+supabase/.temp/
+.admin-api.log

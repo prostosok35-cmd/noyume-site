@@ -2,16 +2,13 @@ import { useEffect, useState } from 'react';
 import { ArrowRight, Heart, Images, Package, Gamepad2, Users, MessageCircle, Sparkles } from 'lucide-react';
 import { useRouter } from '@/router/Router';
 import { useLang } from '@/context/LanguageContext';
+import { useCatalog } from '@/context/CatalogContext';
 import { subscribeGenerations, type GeneratedArt } from '@/data/generations';
 import GeneratedArtCard from '@/components/GeneratedArtCard';
 import {
   artworks,
-  worlds,
-  characters,
   packs,
   projects,
-  getCharactersByWorld,
-  type WorldId,
 } from '@/data/content';
 import ArtworkCard from '@/components/ArtworkCard';
 import PackCard from '@/components/PackCard';
@@ -21,6 +18,7 @@ import SmartImage from '@/components/SmartImage';
 export default function Home() {
   const { navigate } = useRouter();
   const { t } = useLang();
+  const { worlds, characters } = useCatalog();
   const [generations, setGenerations] = useState<readonly GeneratedArt[]>([]);
 
   useEffect(() => subscribeGenerations(setGenerations), []);
@@ -65,7 +63,7 @@ export default function Home() {
             <div className="relative aspect-[3/2] max-w-md mx-auto">
               <div className="absolute inset-0 rounded-2xl overflow-hidden border border-white/10 shadow-2xl shadow-yume-500/10">
                 <SmartImage
-                  src={characters[0]?.cover ?? ''}
+                  src={characters[0]?.cover ?? worlds.find((w) => w.cover)?.cover ?? ''} // персонаж → первая обложка мира
                   alt="NoYume"
                   fallbackLabel="NoYume"
                   className="w-full h-full object-cover"
@@ -101,8 +99,9 @@ export default function Home() {
           </div>
           <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
             {worlds.map((world, i) => {
-              const worldName = t.worlds[world.nameKey as keyof typeof t.worlds];
-              const chars = getCharactersByWorld(world.id as WorldId);
+              const worldName =
+                (t.worlds as Record<string, string>)[world.nameKey] ?? world.nameKey;
+              const chars = characters.filter((c) => c.worldId === world.id);
               return (
                 <div
                   key={world.id}
@@ -115,7 +114,7 @@ export default function Home() {
                   >
                     <div className="relative aspect-[16/9] overflow-hidden rounded-t-2xl">
                       <SmartImage
-                        src={chars[0]?.cover ?? ''}
+                        src={chars[0]?.cover ?? world.cover ?? ''} // персонаж → обложка мира
                         alt={worldName}
                         fallbackLabel={worldName}
                         className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
@@ -281,7 +280,12 @@ export default function Home() {
                 style={{ transitionDelay: `${i * 80}ms` }}
               >
                 <button
-                  onClick={() => navigate('projects')}
+                  onClick={() => {
+                    const link = projects.find((p) => p.id === project.id)?.link;
+                    if (link?.kind === 'route') navigate(link.route as never);
+                    else if (link?.kind === 'external') window.open(link.url, '_blank', 'noopener');
+                    else navigate('projects');
+                  }}
                   className="card card-hover overflow-hidden text-left w-full group"
                 >
                   <div className="relative aspect-[16/10] overflow-hidden rounded-t-2xl">

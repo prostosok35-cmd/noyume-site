@@ -137,11 +137,22 @@ export default function AiProviderSection() {
 
       {/* Как задать ключ — в терминале, не здесь */}
       <div className="rounded-xl border border-white/10 bg-graphite-950/40 p-3 text-xs text-graphite-400">
-        <p className="mb-1.5 text-graphite-300">Ключ провайдера задаётся серверно (не здесь!):</p>
+        <p className="mb-1.5 text-graphite-300">Ключи провайдеров задаются серверно (не здесь!):</p>
         <code className="block whitespace-pre-wrap break-all text-yume-200">
-          npx supabase functions secrets set AI_API_KEY=YOUR_KEY
-          {'\n'}npx supabase functions secrets set AI_BASE_URL=https://api.venice.ai/api/v1
+          {`# Дефолт-провайдер (модели с provider = "" или "vibecode"):
+npx supabase functions secrets set AI_API_KEY=YOUR_KEY
+npx supabase functions secrets set AI_BASE_URL=https://api.venice.ai/api/v1
+
+# Venice — модели с provider = "venice":
+npx supabase functions secrets set VENICE_API_KEY=YOUR_VENICE_KEY
+
+# Problembo — модели с provider = "problembo" (токен начинается с pbo_pat_):
+npx supabase functions secrets set PROBLEMBO_API_TOKEN=pbo_pat_...`}
         </code>
+        <p className="mt-1.5 text-[11px] text-graphite-500">
+          В моделях ([AI Models] → provider) указываешь "venice" или "problembo"; в модели Problembo
+          убедись, что api_id совпадает с modelId контракта (например, "waifu-studio-2.6").
+        </p>
       </div>
     </div>
   );

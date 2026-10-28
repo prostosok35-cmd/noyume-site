@@ -7,6 +7,8 @@ create table if not exists ai_settings (
   id boolean primary key default true check (id),
   system_prompt text not null default '',
   allowed_models text[] not null default '{}',
+  -- Автопроверка здоровья моделей (ai-health) раз в 3 часа; правится в админке.
+  auto_check boolean not null default true,
   updated_at timestamptz not null default now()
 );
 

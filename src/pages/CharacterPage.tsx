@@ -11,9 +11,8 @@ import {
 } from 'lucide-react';
 import { useRouter } from '@/router/Router';
 import { useLang } from '@/context/LanguageContext';
+import { useCatalog } from '@/context/CatalogContext';
 import {
-  getCharacterById,
-  getWorldById,
   getPacksByCharacter,
   getFullCollectionsByCharacter,
   calculateCollectionDiscount,
@@ -29,8 +28,9 @@ interface CharacterPageProps {
 export default function CharacterPage({ characterId }: CharacterPageProps) {
   const { navigate } = useRouter();
   const { t } = useLang();
+  const { worlds, characters } = useCatalog();
   const [checkoutCollectionId, setCheckoutCollectionId] = useState<string | null>(null);
-  const character = getCharacterById(characterId);
+  const character = characters.find((c) => c.id === characterId);
 
   if (!character) {
     return (
@@ -44,8 +44,10 @@ export default function CharacterPage({ characterId }: CharacterPageProps) {
     );
   }
 
-  const world = getWorldById(character.worldId);
-  const worldName = world ? t.worlds[world.nameKey as keyof typeof t.worlds] : '';
+  const world = worlds.find((w) => w.id === character.worldId);
+  const worldName = world
+    ? (t.worlds as Record<string, string>)[world.nameKey] ?? world.nameKey
+    : '';
   const charPacks = getPacksByCharacter(character.id);
   const imagesAcrossPacks = charPacks.reduce((sum, p) => sum + p.imageCount, 0);
   const fullCollections = getFullCollectionsByCharacter(character.id);

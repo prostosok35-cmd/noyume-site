@@ -7,8 +7,8 @@
  * со стороны UI; при сбое запроса токены возвращаются через refund().
  */
 
-/** Цена одного сообщения в Y. */
-export const CHAT_MESSAGE_COST_Y = 7;
+/** Цена одного сообщения в Y (дневной бюджет 20 Y ≈ 20 сообщений). */
+export const CHAT_MESSAGE_COST_Y = 1;
 
 /** Лимит персиста одного диалога (ключ `yume:chat`). */
 export const MAX_MESSAGES_PER_CHAT = 40;

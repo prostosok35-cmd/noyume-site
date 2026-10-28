@@ -11,7 +11,7 @@ interface ProductsSectionProps {
 const productFields = [
   { key: 'name', label: 'Name', type: 'text' as const, placeholder: 'Nova' },
   { key: 'description', label: 'Description', type: 'textarea' as const },
-  { key: 'cover_url', label: 'Cover URL', type: 'text' as const, placeholder: 'https://...' },
+  { key: 'cover_url', label: 'Cover', type: 'image' as const, mediaFolder: 'products', placeholder: '/media/products/moyo-nazvanie.png' },
   { key: 'price', label: 'Price', type: 'number' as const, placeholder: '49' },
   { key: 'currency', label: 'Currency', type: 'text' as const, placeholder: 'RUB' },
   {

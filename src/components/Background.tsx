@@ -1,18 +1,27 @@
+import { isCssBackground } from '@/data/content';
 import { useAppearance } from '@/context/AppearanceContext';
 import Starfield from './Starfield';
 
+const BASE_GRADIENT =
+  'radial-gradient(ellipse at 20% 0%, #1a1535 0%, transparent 50%), radial-gradient(ellipse at 80% 100%, #1e1838 0%, transparent 50%), linear-gradient(180deg, #131318 0%, #0d0d11 100%)';
+
 export default function Background() {
   const { settings, currentWallpaper } = useAppearance();
-  const hasImage = Boolean(currentWallpaper.image);
+  const isCss = Boolean(currentWallpaper.image) && isCssBackground(currentWallpaper.image);
+  const hasImage = Boolean(currentWallpaper.image) && !isCss;
 
   return (
     <div className="fixed inset-0 z-0 overflow-hidden">
-      {/* Base gradient */}
+      {/* Base gradient — для без-фона; для системного сезонного фона
+          здесь рендерится его CSS-градиент (opacity/blur применять нельзя —
+          они «съели» бы тёмную подложку, поэтому применяем к слою поверх). */}
       <div
-        className="absolute inset-0"
+        className="absolute inset-0 transition-all duration-700"
         style={{
-          background:
-            'radial-gradient(ellipse at 20% 0%, #1a1535 0%, transparent 50%), radial-gradient(ellipse at 80% 100%, #1e1838 0%, transparent 50%), linear-gradient(180deg, #131318 0%, #0d0d11 100%)',
+          background: isCss ? currentWallpaper.image : BASE_GRADIENT,
+          opacity: isCss ? settings.opacity / 100 : 1,
+          filter: isCss && settings.blur ? `blur(${settings.blur}px)` : 'none',
+          transform: isCss && settings.blur ? 'scale(1.05)' : 'none',
         }}
       />
 

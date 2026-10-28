@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Sparkles,
   Loader2,
@@ -7,28 +7,42 @@ import {
   Film,
   AudioLines,
   Image as ImageIcon,
+  RefreshCw,
+  Wallet,
 } from 'lucide-react';
 import { useYume } from '@/context/YumeContext';
 import { useAdultMode } from '@/context/AdultModeContext';
 import { useLang } from '@/context/LanguageContext';
 import { useRouter } from '@/router/Router';
 import FreeChat from '@/components/studio/FreeChat';
+import ProviderBoard from '@/components/studio/ProviderBoard';
 import {
+  AUDIO_KINDS,
+  estimateCostY,
   fetchStudioModels,
+  generateAudioViaProxy,
   generateImageViaProxy,
   generateSpeechViaProxy,
   generateVideoViaProxy,
+  priceForModel,
   studioModelLabel,
   visibleStudioModels,
   type StudioKind,
   type StudioModel,
 } from '@/services/aiModels';
 import { addGeneration } from '@/data/generations';
+import { providerErrorMessage } from '@/services/providerErrors';
+import { uploadUserMedia } from '@/services/userFiles';
+import { loadWithQuietRetry } from '@/services/silentRetry';
+import { PLANS, discountPercent, isModelAllowed } from '@/constants/economy';
 
 /**
- * Студия: текст (FreeChat) + генерации (картинки/видео/аудио) из каталога
- * ai_models. Каталог правит админ в админке (раздел AI Models) — код не нужен.
- * Цена видна ДО нажатия; списание через useYume.spend, при ошибке — refund.
+ * Студия: слева — инструменты и панель провайдеров (Venice AI, VibeCode…),
+ * справа — параметры, цена до нажатия и результат.
+ * Цена = базовая цена модели × разрешение − скидка тарифа, но не ниже
+ * безубыточной (себестоимость × 1.15). Для quote-моделей (видео/музыка)
+ * цену с наценкой тарифа считает сервер. Списание через useYume, при ошибке —
+ * refund.
  */
 
 const RATIOS = [
@@ -36,7 +50,7 @@ const RATIOS = [
   { label: '3:4', width: 768, height: 1024 },
 ] as const;
 
-/** Разрешения картинок: 1K базовое, 2K/4K — дороже (цены ×1.5/×3 от базовой модели). */
+/** Разрешения картинок: 1K базовое, 2K/4K — дороже (цены ×1.5/×3). */
 const RESOLUTIONS = [
   { label: '1K', mult: 1 },
   { label: '2K', mult: 1.5 },
@@ -49,23 +63,30 @@ function sizeFor(res: (typeof RESOLUTIONS)[number]['label'], ratio: string): str
   return `${base.width * k}x${base.height * k}`;
 }
 
-type Tab = Exclude<StudioKind, 'chat' | 'image-edit'>;
+/** id инструментов студии; аудио-вкладка собирает tts + music + sfx. */
+type Tool = 'image' | 'video' | 'audio';
 
-const TABS: { id: Tab; key: 'tabImage' | 'tabVideo' | 'tabAudio'; icon: typeof ImageIcon }[] = [
+const TOOLS: { id: Tool; key: 'tabImage' | 'tabVideo' | 'tabAudio'; icon: typeof ImageIcon }[] = [
   { id: 'image', key: 'tabImage', icon: ImageIcon },
   { id: 'video', key: 'tabVideo', icon: Film },
   { id: 'audio', key: 'tabAudio', icon: AudioLines },
 ];
 
+/** Параметры видео: у Venice длительность и соотношение влияют на цену. */
+const VIDEO_DURATION = '5s';
+const VIDEO_ASPECT = '16:9';
+/** Длительность музыкального трека/звука, сек (quote-модели). */
+const AUDIO_SECONDS = 15;
+
 export default function Generate() {
-  const { balance, spend, refund } = useYume();
+  const { balance, spend, refund, plan } = useYume();
   const { adult } = useAdultMode();
   const { t } = useLang();
   const { navigate } = useRouter();
 
   const [rows, setRows] = useState<StudioModel[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [tab, setTab] = useState<Tab>('image');
+  const [tool, setTool] = useState<Tool>('image');
   const [modelId, setModelId] = useState('');
   const [prompt, setPrompt] = useState('');
   const [ratio, setRatio] = useState<(typeof RATIOS)[number]['label']>('1:1');
@@ -73,13 +94,25 @@ export default function Generate() {
   const [voice, setVoice] = useState('alloy');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [media, setMedia] = useState<{ kind: Tab; url: string; model: string; chargedY: number } | null>(
+  /** Цена quote-моделей (видео/музыка): спрашиваем у провайдера до списания. */
+  const [quoteY, setQuoteY] = useState<number | null>(null);
+  const [quoteError, setQuoteError] = useState<string | null>(null);
+  // Захват балансирующих переменных в ref — замыкание не протухает при ремаунте.
+  const busyRef = useRef(false);
+  const [media, setMedia] = useState<{ kind: Tool; url: string; model: string; chargedY: number } | null>(
     null,
   );
+  /** Состояние сохранения результата: idle | saving | saved(fileId) | error. */
+  const [savedState, setSavedState] = useState<{
+    status: 'idle' | 'saving' | 'saved' | 'error';
+    fileId?: string;
+    msg?: string;
+  }>({ status: 'idle' });
 
   useEffect(() => {
     let alive = true;
-    fetchStudioModels()
+    // Тихий автоповтор при сбоях загрузки каталога (AnyChars, часть 4).
+    loadWithQuietRetry(() => fetchStudioModels(), 1500)
       .then((list) => {
         if (!alive) return;
         setRows(list);
@@ -90,40 +123,105 @@ export default function Generate() {
     };
   }, []);
 
-  const models = useMemo(() => visibleStudioModels(rows, tab, adult), [rows, tab, adult]);
+  /** Виды каталога для инструмента: аудио — это tts + music + sfx. */
+  const toolKinds = (x: Tool): StudioKind[] => (x === 'audio' ? AUDIO_KINDS : [x]);
+
+  /** Доступные на тарифе и закрытые (чтобы видеть, что откроет подписка). */
+  const { models, locked } = useMemo(() => {
+    const all = toolKinds(tool).flatMap((k) => visibleStudioModels(rows, k, adult));
+    return {
+      models: all.filter((m) => isModelAllowed(m.tier, plan)),
+      locked: all.filter((m) => !isModelAllowed(m.tier, plan)),
+    };
+  }, [rows, tool, adult, plan]);
+
+  // Модель выбрана всегда: если текущая недоступна — берём первую рабочую.
+  useEffect(() => {
+    setModelId((cur) => {
+      if (cur && models.some((m) => m.id === cur)) return cur;
+      return (models.find((m) => m.health_status !== 'down') ?? models[0])?.id ?? '';
+    });
+  }, [models]);
 
   const model: StudioModel | undefined = models.find((m) => m.id === modelId);
   /** 2K/4K дороже базовой цены модели (разрешение ×1.5/×3). */
   const resolutionMult = resolution === '4K' ? 3 : resolution === '2K' ? 1.5 : 1;
-  const rawPrice = model ? Math.ceil(model.price_y * resolutionMult) : null;
-  const priceY = model ? (model.price_unit === 'video-quote' ? null : rawPrice) : null;
+  /** Цену этих единиц знает только провайдер — берём quote до списания. */
+  const needsQuote = model?.price_unit === 'video-quote' || model?.price_unit === 'audio-quote';
+  // Quote-модели: сервер отдаёт уже готовую цену с наценкой тарифа (не ниже
+  // себестоимости), поэтому скидку второй раз не применяем.
+  const priceY = model
+    ? needsQuote
+      ? quoteY
+      : priceForModel(model, plan, resolutionMult)
+    : null;
   const missing = priceY !== null && balance < priceY ? priceY - balance : 0;
 
-  const selectTab = (next: Tab) => {
-    setTab(next);
+  // Quote запрашивается при выборе модели (не на каждый символ промпта:
+  // цена зависит только от длительности/формата).
+  useEffect(() => {
+    setQuoteY(null);
+    setQuoteError(null);
+    if (!model || !needsQuote) return;
+    let alive = true;
+    estimateCostY({
+      modelKind: model.kind,
+      modelId: model.api_id,
+      plan,
+      ...(model.kind === 'video' ? { duration: VIDEO_DURATION, aspectRatio: VIDEO_ASPECT } : {}),
+      ...(model.kind === 'music' || model.kind === 'sfx' ? { duration: AUDIO_SECONDS } : {}),
+    })
+      .then((y) => {
+        if (alive) setQuoteY(y);
+      })
+      .catch((e) => {
+        if (alive) setQuoteError(e instanceof Error ? e.message : 'Не удалось узнать цену');
+      });
+    return () => {
+      alive = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [model?.id, needsQuote, plan]);
+
+  const selectTool = (next: Tool) => {
+    setTool(next);
     setModelId('');
     setError(null);
+  };
+
+  /** Выбор модели: инструмент едет за ней (видео → видео, музыка → аудио). */
+  const pickModel = (id: string) => {
+    setModelId(id);
+    const kind = rows.find((r) => r.id === id)?.kind;
+    if (kind === 'video' && tool !== 'video') setTool('video');
+    else if (kind && AUDIO_KINDS.includes(kind) && tool !== 'audio') setTool('audio');
+    else if (kind === 'image' && tool !== 'image') setTool('image');
   };
 
   const runGeneration = async () => {
     if (!model || priceY === null || busy || !prompt.trim()) return;
     setError(null);
     setBusy(true);
+    busyRef.current = true;
     try {
       if (!spend(priceY, `студия: ${studioModelLabel(model)}`)) {
         setError(t.gen.notEnough(missing));
         return;
       }
       let url: string;
-      if (tab === 'image') {
-        const size = sizeFor(resolution, ratio);
-        url = await generateImageViaProxy(model, prompt.trim(), size);
-      } else if (tab === 'video') {
-        url = await generateVideoViaProxy(model, prompt.trim());
+      if (model.kind === 'image' || model.kind === 'image-edit') {
+        url = await generateImageViaProxy(model, prompt.trim(), sizeFor(resolution, ratio));
+      } else if (model.kind === 'video') {
+        url = await generateVideoViaProxy(model, prompt.trim(), {
+          duration: VIDEO_DURATION,
+          aspectRatio: VIDEO_ASPECT,
+        });
+      } else if (model.kind === 'music' || model.kind === 'sfx') {
+        url = await generateAudioViaProxy(model, prompt.trim(), AUDIO_SECONDS);
       } else {
         url = await generateSpeechViaProxy(model, prompt.trim(), voice.trim() || 'alloy');
       }
-      if (tab === 'image') {
+      if (model.kind === 'image') {
         addGeneration({
           prompt: prompt.trim(),
           modelId: model.api_id,
@@ -133,48 +231,97 @@ export default function Generate() {
           chargedY: priceY,
         });
       }
-      setMedia({ kind: tab, url, model: studioModelLabel(model), chargedY: priceY });
+      setMedia({ kind: tool, url, model: studioModelLabel(model), chargedY: priceY });
+      // Видео сервер уже положил в приватный user-uploads (signed URL на
+      // 7 дней) — повторно качать и архивировать его не нужно.
+      if (/\/storage\/v1\/object\/(sign|public)\//.test(url)) {
+        setSavedState({ status: 'saved' });
+        return;
+      }
+      // Фон-сохранение результата в приватный user-uploads (TTL 7 дней).
+      setSavedState({ status: 'saving' });
+      try {
+        const r = await fetch(url);
+        if (!r.ok) throw new Error(`не удалось скачать результат (${r.status})`);
+        const file = await uploadUserMedia(await r.blob(), {
+          prompt: prompt.trim(),
+          modelLabel: studioModelLabel(model),
+          chargedY: priceY,
+        });
+        setSavedState({ status: 'saved', fileId: file.id });
+      } catch (e2) {
+        setSavedState({
+          status: 'error',
+          msg: e2 instanceof Error ? e2.message : 'не сохранено',
+        });
+      }
     } catch (e) {
       refund(priceY, `студия: ошибка — ${studioModelLabel(model)}`);
-      setError(e instanceof Error ? e.message : t.gen.unknownError);
+      setError(providerErrorMessage(e, t.gen.unknownError));
     } finally {
       setBusy(false);
+      busyRef.current = false;
     }
   };
 
+  const planInfo = PLANS[plan];
+  const canRun = !busy && Boolean(model) && Boolean(prompt.trim()) && priceY !== null && model?.health_status !== 'down';
+
   return (
-    <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-10">
-      <div className="mb-8">
-        <h1 className="font-display text-3xl font-bold text-white flex items-center gap-3">
-          <Sparkles className="text-yume-400" size={28} />
-          {t.gen.title}
-        </h1>
-        <p className="text-graphite-400 mt-2">{t.gen.subtitle}</p>
+    <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 pt-24 pb-10">
+      {/* Заголовок + тариф */}
+      <div className="mb-6 flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h1 className="font-display text-3xl font-bold text-white flex items-center gap-3">
+            <Sparkles className="text-yume-400" size={28} />
+            {t.gen.title}
+          </h1>
+          <p className="text-graphite-400 mt-2">{t.gen.subtitle}</p>
+        </div>
+        <div className="flex items-center gap-2">
+          <span className="inline-flex items-center gap-2 rounded-xl border border-white/10 bg-graphite-900/60 px-3 py-2 text-xs text-graphite-300">
+            <Wallet size={14} className="text-yume-400" />
+            {t.gen.planLabel}: <strong className="text-white">{t.plans.items[plan].name}</strong>
+            {planInfo.discount > 0 && (
+              <span className="text-yume-300">−{discountPercent(plan)}%</span>
+            )}
+          </span>
+          <span className="rounded-xl border border-yume-400/25 bg-yume-500/10 px-3 py-2 text-xs font-semibold text-yume-100">
+            ◆ {balance} Y
+          </span>
+        </div>
       </div>
 
-      <div className="grid md:grid-cols-[1fr_320px] gap-6">
-        {/* Текст — свободный чат с моделями */}
-        <div className="md:col-span-2">
-          <FreeChat />
-        </div>
+      {/* Текст — свободный чат с моделями */}
+      <div className="mb-6">
+        <FreeChat />
+      </div>
 
-        {/* Вкладки генерации */}
-        <div className="md:col-span-2 rounded-2xl border border-white/10 bg-graphite-900/60 p-6 space-y-5">
-          <div className="flex gap-2 flex-wrap">
-            {TABS.map(({ id, key, icon: Icon }) => (
-              <button
-                key={id}
-                onClick={() => selectTab(id)}
-                className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium border transition-all ${
-                  tab === id
-                    ? 'border-yume-500 bg-yume-500/10 text-white'
-                    : 'border-white/10 text-graphite-300 hover:border-white/25 hover:bg-white/5'
-                }`}
-              >
-                <Icon size={16} />
-                {t.gen[key]}
-              </button>
-            ))}
+      <div className="grid lg:grid-cols-[1fr_360px] gap-5 items-start">
+        {/* ЛЕВО: инструменты + провайдеры */}
+        <div className="space-y-4 min-w-0">
+          <div className="rounded-2xl border border-white/10 bg-graphite-900/60 p-4">
+            <div className="flex items-center gap-2 mb-3">
+              <span className="text-[11px] font-bold uppercase tracking-wide text-graphite-500">
+                {t.gen.tools}
+              </span>
+            </div>
+            <div className="grid grid-cols-3 gap-2">
+              {TOOLS.map(({ id, key, icon: Icon }) => (
+                <button
+                  key={id}
+                  onClick={() => selectTool(id)}
+                  className={`flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl text-sm font-medium border transition-all ${
+                    tool === id
+                      ? 'border-yume-500 bg-yume-500/10 text-white'
+                      : 'border-white/10 text-graphite-300 hover:border-white/25 hover:bg-white/5'
+                  }`}
+                >
+                  <Icon size={15} />
+                  {t.gen[key]}
+                </button>
+              ))}
+            </div>
           </div>
 
           {loadError ? (
@@ -182,90 +329,119 @@ export default function Generate() {
               <AlertCircle size={16} className="mt-0.5 shrink-0" />
               <span>{loadError}</span>
             </div>
-          ) : models.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-white/15 p-6 text-sm text-graphite-500">
-              {t.gen.noModels}
-            </div>
           ) : (
-            <>
-              {/* Модель */}
-              <div>
-                <label className="block text-sm font-medium text-white mb-2">{t.gen.model}</label>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  {models.map((m) => {
-                    const active = m.id === modelId;
-                    return (
-                      <button
-                        key={m.id}
-                        onClick={() => setModelId(m.id)}
-                        className={`text-left rounded-xl border p-3 transition-all ${
-                          active
-                            ? 'border-yume-500 bg-yume-500/10'
-                            : 'border-white/10 hover:border-white/25 hover:bg-white/5'
-                        }`}
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-sm font-semibold text-white">{studioModelLabel(m)}</span>
-                          <span
-                            className={`text-xs font-bold px-1.5 py-0.5 rounded ${
-                              m.rating === 'adult'
-                                ? 'bg-red-500/20 text-red-300'
-                                : 'bg-emerald-500/20 text-emerald-300'
-                            }`}
-                          >
-                            {m.rating === 'adult' ? '18+' : 'SFW'}
-                          </span>
-                        </div>
-                        <div className="text-xs mt-1">
-                          <span className="text-yume-300 font-semibold">◆ {m.price_y} Y</span>
-                          <span className="text-graphite-400"> · {m.provider}</span>
-                          {m.tags.length > 0 && (
-                            <span className="text-graphite-400"> · {m.tags.slice(0, 2).join(', ')}</span>
-                          )}
-                        </div>
-                      </button>
-                    );
-                  })}
+            <ProviderBoard
+              models={models}
+              locked={locked}
+              value={modelId}
+              onChange={pickModel}
+              plan={plan}
+              toolKey={tool}
+            />
+          )}
+
+          {/* Результат — под моделями, чтобы левая колонка не пустовала */}
+          <div className="rounded-2xl border border-white/10 bg-graphite-900/60 p-5">
+            <h2 className="text-sm font-semibold text-graphite-300 mb-3">{t.gen.result}</h2>
+            {media ? (
+              <div className="space-y-3">
+                {media.kind === 'image' && (
+                  <img
+                    src={media.url}
+                    alt="generated"
+                    className="w-full rounded-xl border border-white/10"
+                  />
+                )}
+                {media.kind === 'video' && (
+                  <video src={media.url} controls className="w-full rounded-xl border border-white/10" />
+                )}
+                {media.kind === 'audio' && <audio src={media.url} controls className="w-full" />}
+                <p className="text-xs text-graphite-400">
+                  {media.model} · −{media.chargedY} Y
+                  {savedState.status === 'saving' && (
+                    <span className="ml-2 text-yume-300">· сохраняем…</span>
+                  )}
+                  {savedState.status === 'saved' && (
+                    <span className="ml-2 text-green-300">· архив 7 дней ✓</span>
+                  )}
+                  {savedState.status === 'error' && (
+                    <span className="ml-2 text-amber-300" title={savedState.msg}>
+                      · не сохранено
+                    </span>
+                  )}
+                </p>
+                <div className="flex gap-2">
+                  <button
+                    onClick={runGeneration}
+                    disabled={!canRun}
+                    className="flex-1 px-3 py-2 rounded-xl text-xs font-medium border border-yume-400/40 bg-yume-500/10 text-yume-100 hover:bg-yume-500/20 disabled:opacity-50 disabled:cursor-not-allowed transition-all inline-flex items-center justify-center gap-2"
+                    title={t.gen.repeatHint}
+                  >
+                    <RefreshCw size={13} />
+                    {t.gen.repeat}
+                  </button>
+                  <button
+                    onClick={() => navigate('home')}
+                    className="flex-1 px-3 py-2 rounded-xl text-xs font-medium border border-white/10 text-graphite-200 hover:bg-white/5 transition-all"
+                  >
+                    {t.gen.toFeed}
+                  </button>
                 </div>
               </div>
+            ) : (
+              <div className="rounded-xl border border-dashed border-white/15 p-6 text-center text-sm text-graphite-500">
+                {busy ? t.gen.waiting : t.gen.empty}
+              </div>
+            )}
+          </div>
+        </div>
 
-              {/* Промпт / текст для озвучки */}
+        {/* ПРАВО: параметры (закреплены при скролле) */}
+        <div className="space-y-4 lg:sticky lg:top-20">
+          <div className="rounded-2xl border border-white/10 bg-graphite-900/60 p-5 space-y-4">
+            <div>
+              <label className="block text-sm font-medium text-white mb-2">
+                {tool === 'audio' && model?.kind === 'tts' ? t.gen.audioInput : t.gen.prompt}
+              </label>
+              <textarea
+                value={prompt}
+                onChange={(e) => setPrompt(e.target.value)}
+                rows={4}
+                placeholder={
+                  tool === 'audio' && model?.kind === 'tts'
+                    ? t.gen.audioInputHint
+                    : t.gen.placeholderPrompt
+                }
+                className="w-full rounded-xl border border-white/10 bg-graphite-950/60 px-4 py-3 text-sm text-white placeholder:text-graphite-500 focus:outline-none focus:border-yume-500/60 resize-none"
+              />
+            </div>
+
+            {/* Голос — только для озвучки */}
+            {model?.kind === 'tts' && (
               <div>
-                <label className="block text-sm font-medium text-white mb-2">
-                  {tab === 'audio' ? t.gen.audioInput : t.gen.prompt}
-                </label>
-                <textarea
-                  value={prompt}
-                  onChange={(e) => setPrompt(e.target.value)}
-                  rows={4}
-                  placeholder={tab === 'audio' ? t.gen.audioInputHint : t.gen.placeholderPrompt}
-                  className="w-full rounded-xl border border-white/10 bg-graphite-950/60 px-4 py-3 text-sm text-white placeholder:text-graphite-500 focus:outline-none focus:border-yume-500/60 resize-none"
+                <label className="block text-sm font-medium text-white mb-2">{t.gen.voice}</label>
+                <input
+                  value={voice}
+                  onChange={(e) => setVoice(e.target.value)}
+                  placeholder="af_sky"
+                  className="w-full rounded-xl border border-white/10 bg-graphite-950/60 px-4 py-3 text-sm text-white placeholder:text-graphite-500 focus:outline-none focus:border-yume-500/60"
                 />
               </div>
+            )}
 
-              {/* Голос — только для аудио */}
-              {tab === 'audio' && (
+            {/* Разрешение + соотношение — для картинок */}
+            {model?.kind === 'image' && (
+              <>
                 <div>
-                  <label className="block text-sm font-medium text-white mb-2">{t.gen.voice}</label>
-                  <input
-                    value={voice}
-                    onChange={(e) => setVoice(e.target.value)}
-                    placeholder="alloy"
-                    className="w-full rounded-xl border border-white/10 bg-graphite-950/60 px-4 py-3 text-sm text-white placeholder:text-graphite-500 focus:outline-none focus:border-yume-500/60"
-                  />
-                </div>
-              )}
-
-              {/* Разрешение + соотношение — для картинок */}
-              {tab === 'image' && (
-                <div>
-                  <label className="block text-sm font-medium text-white mb-2">{t.gen.resolution}</label>
-                  <div className="flex gap-2 mb-4">
+                  <label className="block text-sm font-medium text-white mb-2">
+                    {t.gen.resolution}
+                  </label>
+                  <div className="grid grid-cols-3 gap-2">
                     {RESOLUTIONS.map((r) => (
                       <button
                         key={r.label}
                         onClick={() => setResolution(r.label)}
-                        className={`px-4 py-2 rounded-lg text-sm font-medium border transition-all ${
+                        className={`px-2 py-2 rounded-lg text-xs font-medium border transition-all ${
                           resolution === r.label
                             ? 'border-yume-500 bg-yume-500/10 text-white'
                             : 'border-white/10 text-graphite-300 hover:border-white/25 hover:bg-white/5'
@@ -278,13 +454,15 @@ export default function Generate() {
                       </button>
                     ))}
                   </div>
+                </div>
+                <div>
                   <label className="block text-sm font-medium text-white mb-2">{t.gen.ratio}</label>
-                  <div className="flex gap-2">
+                  <div className="grid grid-cols-2 gap-2">
                     {RATIOS.map((r) => (
                       <button
                         key={r.label}
                         onClick={() => setRatio(r.label)}
-                        className={`px-4 py-2 rounded-lg text-sm font-medium border transition-all ${
+                        className={`px-3 py-2 rounded-lg text-xs font-medium border transition-all ${
                           ratio === r.label
                             ? 'border-yume-500 bg-yume-500/10 text-white'
                             : 'border-white/10 text-graphite-300 hover:border-white/25 hover:bg-white/5'
@@ -295,69 +473,68 @@ export default function Generate() {
                     ))}
                   </div>
                 </div>
-              )}
+              </>
+            )}
 
-              {/* Цена до нажатия + кнопка */}
-              <div className="rounded-xl border border-white/10 bg-graphite-950/40 p-4">
-                <div className="flex items-center justify-between gap-3 flex-wrap">
-                  <div className="text-sm">
-                    <span className="text-graphite-300">{t.gen.willCost} </span>
-                    <span className="text-yume-300 font-bold">◆ {priceY ?? '—'} Y</span>
-                    <span className="text-graphite-400"> · {t.gen.balance}: {balance} Y</span>
-                  </div>
-                  <button
-                    onClick={runGeneration}
-                    disabled={busy || !model || !prompt.trim()}
-                    className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl font-semibold text-sm bg-yume-500 text-white hover:bg-yume-400 disabled:opacity-50 disabled:cursor-not-allowed transition-all"
-                  >
-                    {busy ? <Loader2 size={16} className="animate-spin" /> : tab === 'audio' ? <AudioLines size={16} /> : tab === 'video' ? <Film size={16} /> : <ImagePlus size={16} />}
-                    {busy ? t.gen.generating : tab === 'audio' ? t.gen.speak : t.gen.generate}
-                  </button>
-                </div>
-                {missing > 0 && !busy && (
-                  <p className="text-xs text-amber-300 mt-2">{t.gen.notEnough(missing)}</p>
-                )}
+            {/* Цена до нажатия + кнопка */}
+            <div className="rounded-xl border border-white/10 bg-graphite-950/40 p-3">
+              <div className="flex items-center justify-between gap-2 text-sm">
+                <span className="text-graphite-300">{t.gen.willCost}</span>
+                <span className="text-yume-300 font-bold">
+                  {priceY !== null ? `◆ ${priceY} Y` : quoteError ? '— Y' : '…'}
+                </span>
               </div>
-
-              {error && (
-                <div className="flex items-start gap-2 rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-300">
-                  <AlertCircle size={16} className="mt-0.5 shrink-0" />
-                  <span>{error}</span>
-                </div>
-              )}
-            </>
-          )}
-        </div>
-
-        {/* Результат */}
-        <div className="md:col-span-2 rounded-2xl border border-white/10 bg-graphite-900/60 p-6">
-          <h2 className="text-sm font-semibold text-graphite-300 mb-3">{t.gen.result}</h2>
-          {media ? (
-            <div className="space-y-3">
-              {media.kind === 'image' && (
-                <img src={media.url} alt="generated" className="w-full rounded-xl border border-white/10" />
-              )}
-              {media.kind === 'video' && (
-                <video src={media.url} controls className="w-full rounded-xl border border-white/10" />
-              )}
-              {media.kind === 'audio' && (
-                <audio src={media.url} controls className="w-full" />
-              )}
-              <p className="text-xs text-graphite-400">
-                {media.model} · −{media.chargedY} Y
+              <p className="text-[11px] text-graphite-500 mt-1">
+                {t.gen.balance}: {balance} Y
+                {planInfo.discount > 0 && priceY !== null && (
+                  <> · {t.gen.discountNote(discountPercent(plan))}</>
+                )}
               </p>
               <button
-                onClick={() => navigate('home')}
-                className="w-full px-4 py-2 rounded-xl text-sm font-medium border border-white/10 text-graphite-200 hover:bg-white/5 transition-all"
+                onClick={runGeneration}
+                disabled={!canRun}
+                className="mt-3 w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl font-semibold text-sm bg-yume-500 text-white hover:bg-yume-400 disabled:opacity-50 disabled:cursor-not-allowed transition-all"
               >
-                {t.gen.toFeed}
+                {busy ? (
+                  <Loader2 size={16} className="animate-spin" />
+                ) : model?.kind === 'tts' ? (
+                  <AudioLines size={16} />
+                ) : model?.kind === 'video' ? (
+                  <Film size={16} />
+                ) : (
+                  <ImagePlus size={16} />
+                )}
+                {busy
+                  ? t.gen.generating
+                  : model?.kind === 'tts'
+                    ? t.gen.speak
+                    : t.gen.generate}
               </button>
+              {missing > 0 && !busy && (
+                <p className="text-xs text-amber-300 mt-2">{t.gen.notEnough(missing)}</p>
+              )}
+              {quoteError && <p className="text-xs text-amber-300 mt-2">цена: {quoteError}</p>}
+              {model?.health_status === 'down' && (
+                <p className="text-xs text-red-300 mt-2">
+                  Модель сейчас не отвечает — выбери другую.
+                  {model.health_error ? ` (${model.health_error})` : ''}
+                </p>
+              )}
+              {needsQuote && model?.kind === 'video' && (
+                <p className="text-[11px] text-graphite-500 mt-2">
+                  {VIDEO_DURATION} · {VIDEO_ASPECT} — цена по квоте провайдера
+                </p>
+              )}
             </div>
-          ) : (
-            <div className="rounded-xl border border-dashed border-white/15 p-8 text-center text-sm text-graphite-500">
-              {busy ? t.gen.waiting : t.gen.empty}
-            </div>
-          )}
+
+            {error && (
+              <div className="flex items-start gap-2 rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-300">
+                <AlertCircle size={16} className="mt-0.5 shrink-0" />
+                <span>{error}</span>
+              </div>
+            )}
+          </div>
+
         </div>
       </div>
     </div>

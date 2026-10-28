@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { Menu, X, Palette, Settings as SettingsIcon, Wand2, MessageCircle, Package, FolderCode, LifeBuoy, Sparkles } from 'lucide-react';
 import { useRouter } from '@/router/Router';
 import { useLang } from '@/context/LanguageContext';
@@ -100,7 +101,7 @@ export default function Navbar({ onOpenAppearance }: NavbarProps) {
             </div>
 
           {/* Right actions */}
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 sm:gap-2">
             <div className="hidden sm:block">
               <YumeBadge />
             </div>
@@ -149,7 +150,7 @@ export default function Navbar({ onOpenAppearance }: NavbarProps) {
 
             <button
               onClick={onOpenAppearance}
-                className="hidden md:block p-2.5 rounded-lg border border-white/10 text-graphite-300 hover:text-white hover:border-white/20 hover:bg-white/5 transition-all duration-200"
+                className="p-2.5 rounded-lg border border-white/10 text-graphite-300 hover:text-white hover:border-white/20 hover:bg-white/5 transition-all duration-200 active:scale-95"
                 aria-label={t.appearance.title}
               >                <Palette size={18} />
               </button>
@@ -165,8 +166,9 @@ export default function Navbar({ onOpenAppearance }: NavbarProps) {
         </nav>
       </header>
 
-      {/* Mobile menu */}
-      {mobileOpen && (
+      {/* Mobile menu — через портал в body: backdrop-blur у header создаёт
+          containing block для fixed, иначе меню обрезается по навбару */}
+      {mobileOpen && createPortal(
         <div
           className="fixed inset-0 z-30 md:hidden bg-graphite-950/95 backdrop-blur-md pt-16 animate-fade-in"
           onClick={() => setMobileOpen(false)}
@@ -220,7 +222,8 @@ export default function Navbar({ onOpenAppearance }: NavbarProps) {
               </div>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
     </>
   );

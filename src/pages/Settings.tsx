@@ -3,6 +3,7 @@ import { Check, Coins, Database, Languages, ShieldAlert, Trash2 } from 'lucide-r
 import { useRouter } from '@/router/Router';
 import { useLang, type Lang } from '@/context/LanguageContext';
 import { useYume } from '@/context/YumeContext';
+import { PLANS } from '@/constants/economy';
 import { useAdultMode } from '@/context/AdultModeContext';
 import { clearGenerations } from '@/data/generations';
 import AgeConfirmModal from '@/components/AgeConfirmModal';
@@ -70,7 +71,7 @@ function ConfirmButton({
 export default function Settings() {
   const { navigate } = useRouter();
   const { t, lang, setLang } = useLang();
-  const { balance, history } = useYume();
+  const { balance, history, claim, claimBonus, plan, chat } = useYume();
   const { adult, enable, disable } = useAdultMode();
   const [ageModal, setAgeModal] = useState(false);
   const [flash, setFlash] = useState<string | null>(null);
@@ -170,6 +171,37 @@ export default function Settings() {
               {balance} <span className="text-sm text-graphite-500">Y</span>
             </span>
           </div>
+
+          {/* Карточка награды: недельный пакет Y и сообщений */}
+          <div className="rounded-xl border border-yume-400/25 bg-yume-500/10 p-4 mb-4">
+            <div className="flex items-center justify-between gap-3 flex-wrap">
+              <div>
+                <p className="text-sm font-semibold text-white">
+                  {t.settings.reward} · {t.settings.rewardAmount(PLANS[plan].weeklyY)}
+                </p>
+                <p className="text-xs text-graphite-400 mt-0.5">
+                  {t.settings.rewardWeekly(PLANS[plan].weeklyMessages)}
+                </p>
+              </div>
+              {claim.ready ? (
+                <button
+                  onClick={() => {
+                    if (claimBonus()) done(t.settings.rewardClaimed);
+                  }}
+                  disabled={claim.nextY === 0}
+                  title={claim.nextY === 0 ? t.settings.rewardStalled(chat.earnedYCap) : undefined}
+                  className="px-4 py-2 rounded-xl text-sm font-semibold bg-yume-500 text-white hover:bg-yume-400 active:scale-95 transition-all disabled:opacity-40 disabled:cursor-not-allowed"
+                >
+                  {t.settings.rewardReady}
+                </button>
+              ) : (
+                <span className="px-4 py-2 rounded-xl text-sm font-medium border border-white/10 text-graphite-400">
+                  {t.settings.rewardWait(claim.daysLeft)}
+                </span>
+              )}
+            </div>
+          </div>
+
           <p className="text-xs text-graphite-500 mb-2">{t.settings.topupSoon}</p>
 
           <h3 className="text-sm font-medium text-graphite-300 mt-5 mb-2">{t.settings.history}</h3>

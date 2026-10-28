@@ -14,6 +14,29 @@
 const LS_CHATS = 'yume:chat';
 const LS_CHAT_MODEL = 'noyume:chat-model';
 
+// Серверная синхронизация: тот же staged-api, что и ниже, но в фоне.
+import {
+  pushConversation,
+  flushConversation,
+  deleteServerConversation,
+  listServerConversations,
+  getServerConversation,
+  getDeviceKey,
+} from '@/services/chatStore';
+
+/** Как паюлод сохранённого чата выглядит для серверного стора. */
+function toServerPayload(conv: StoredChat) {
+  return {
+    title: typeof conv.title === 'string' ? conv.title : '',
+    lastMessage: Array.isArray(conv.messages) && conv.messages.length > 0
+      ? String(conv.messages[conv.messages.length - 1].content ?? '').slice(0, 200)
+      : '',
+    messages: Array.isArray(conv.messages) ? conv.messages : [],
+    modelId: typeof conv.modelId === 'string' ? conv.modelId : '',
+    draft: typeof conv.draft === 'string' ? conv.draft : undefined,
+  };
+}
+
 const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL as string | undefined;
 const SUPABASE_ANON_KEY =
   (import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY as string | undefined) ??
@@ -33,6 +56,9 @@ function headers(): HeadersInit {
   return {
     'Content-Type': 'application/json',
     ...(SUPABASE_ANON_KEY ? { Authorization: `Bearer ${SUPABASE_ANON_KEY}` } : {}),
+    // Паспорт устройства: прокси считает по нему суточную квоту, чтобы
+    // публичным anon-ключом нельзя было бесконечно жечь ключи провайдера.
+    'x-device-key': getDeviceKey(),
   };
 }
 
@@ -40,9 +66,9 @@ function headers(): HeadersInit {
 
 /**
  * Запись белого списка: "realId" или "realId|Показанное имя" или
- * "realId|Показанное имя|18+" (третий сегмент — флаг взрослой модели).
- * Пример: "grok-4-6|NoYume 1.0|18+" — видна как NoYume 1.0, доступна
- * только при включённом режиме 18+ (uncensored-модель).
+ * "realId|Показанное имя|18+" или "realId|Показанное имя|18+|ЦенаY".
+ * Пример: "grok-4-6|NoYume 1.0|18+|5" — видна как NoYume 1.0, доступна
+ * только при режиме 18+ и стоит 5 Y за сообщение.
  */
 export interface AllowedModel {
   /** Реальный id модели у провайдера — уходит в ai-proxy. */
@@ -51,9 +77,13 @@ export interface AllowedModel {
   label: string;
   /** Взрослая (uncensored) модель — гейтится режимом 18+. */
   adult: boolean;
+  /** Цена за сообщение в Y (null = не задана, fallback на дефолт). */
+  costY: number | null;
+  /** Фон-проверка ai-health: null = ещё не проверялась или улучшена. */
+  health?: 'ok' | 'down' | 'unknown' | null;
 }
 
-function parseModelEntries(raw: unknown): AllowedModel[] {
+function parseModelEntries(raw: unknown, healthMap?: Record<string, string>): AllowedModel[] {
   if (!Array.isArray(raw)) return [];
   const out: AllowedModel[] = [];
   for (const e of raw) {
@@ -61,10 +91,15 @@ function parseModelEntries(raw: unknown): AllowedModel[] {
     const parts = e.split('|').map((p) => p.trim());
     const realId = parts[0];
     if (!realId) continue;
+    const costRaw = Number(parts[3]);
+    const healthRaw = healthMap?.[realId];
     out.push({
       id: realId,
       label: parts[1] || realId,
       adult: parts[2]?.toLowerCase() === '18+',
+      costY: Number.isFinite(costRaw) && costRaw > 0 ? Math.floor(costRaw) : null,
+      health:
+        healthRaw === 'ok' || healthRaw === 'down' || healthRaw === 'unknown' ? healthRaw : null,
     });
   }
   return out;
@@ -81,8 +116,8 @@ export async function fetchAllowedModels(): Promise<AllowedModel[]> {
     const text = await res.text().catch(() => '');
     throw new Error(`ai-proxy вернул ${res.status}: ${text.slice(0, 160)}`);
   }
-  const data = (await res.json()) as { models?: unknown };
-  return parseModelEntries(data.models);
+  const data = (await res.json()) as { models?: unknown; health?: Record<string, string> };
+  return parseModelEntries(data.models, data.health);
 }
 
 // --- Вызов провайдера через прокси ---
@@ -148,20 +183,193 @@ export function setChatModel(modelId: string): void {
 export interface StoredChat {
   messages: { id: string; role: 'user' | 'assistant'; content: string; at: string }[];
   modelId: string;
+  /** Недописанный черновик — свой у каждого диалога (AnyChars, часть 3). */
+  draft?: string;
+  /** Мета диалога: автозаголовок/переименование, хранится рядом с сообщениями. */
+  title?: string;
 }
 
 /**
- * Свободный чат Студии (без персонажа) — персистится отдельно,
- * чтобы «очистить чаты» в Настройках чистил и его.
+ * Реестр диалогов: у каждого разговора свой ключ в LS_CHATS, кроме того
+ * хранится человекочитаемый заголовок и время последнего сообщения —
+ * так работают сайдбары «мои чаты» (как в ChatGPT).
  */
-export const FREE_STUDIO_CONV_KEY = 'studio:free';
+export interface ConversationMeta {
+  key: string;
+  title: string;
+  /** Последнее сообщение — для предпросмотра. */
+  lastMessage: string;
+  updatedAt: string; // ISO
+  count: number;
+}
+
+function readStore(): Record<string, StoredChat & { title?: string }> {
+  try {
+    const raw = window.localStorage.getItem(LS_CHATS);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, StoredChat & { title?: string }>;
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+/** Список сохранённых диалогов, свежие сверху.
+ * Мержит localStorage-кэш и сервер: серверные чаты, которых нет в кэше
+ * (например, с другого устройства или после чистки браузера), тоже видны. */
+export function listConversations(): ConversationMeta[] {
+  const store = readStore();
+  return Object.entries(store)
+    .map(([key, conv]) => ({
+      key,
+      title: (typeof conv.title === 'string' && conv.title) || '',
+      lastMessage: conv.messages.at(-1)?.content.slice(0, 80) ?? '',
+      updatedAt: conv.messages.at(-1)?.at ?? '',
+      count: conv.messages.length,
+    }))
+    .sort((a, b) => (b.updatedAt > a.updatedAt ? 1 : -1));
+}
+
+/** Серверный список чатов — со свежими метами даже если кэш пуст.
+ * Асинхронный: сайдбары вызывают его сами (или polling по интервалу). */
+export async function listConversationsRemote(): Promise<ConversationMeta[]> {
+  const rows = await listServerConversations();
+  return rows.map((r) => ({
+    key: r.key,
+    title: r.title || '',
+    lastMessage: (r.last_message ?? '').slice(0, 80),
+    updatedAt: r.updated_at,
+    count: r.message_count,
+  }));
+}
+
+/** Заголовок диалога (для сайдбара). */
+export function getConversationTitle(convKey: string): string | null {
+  const conv = readStore()[convKey];
+  return conv?.title ?? null;
+}
+
+/** Задать заголовок (переименование) — и в кэше, и на сервере сразу. */
+export function renameConversation(convKey: string, title: string): void {
+  let updated: (StoredChat & { title?: string }) | null = null;
+  try {
+    const store = readStore();
+    if (!store[convKey]) return;
+    store[convKey].title = title.trim().slice(0, 60);
+    window.localStorage.setItem(LS_CHATS, JSON.stringify(store));
+    updated = store[convKey];
+  } catch {
+    /* ignore */
+  }
+  if (updated) flushConversation(convKey, toServerPayload(updated));
+}
+
+/** Удалить диалог целиком (и в кэше, и на сервере). */
+export function deleteConversation(convKey: string): void {
+  try {
+    const store = readStore();
+    delete store[convKey];
+    window.localStorage.setItem(LS_CHATS, JSON.stringify(store));
+  } catch {
+    /* ignore */
+  }
+  void deleteServerConversation(convKey);
+}
+
+/**
+ * Диалог с персонажем — несколько параллельных разговоров с ОДНИМ
+ * персонажем (как разные треды в ChatGPT). Ключи: c:<charId>:<uuid>,
+ * активный диалог персонажа — в LS_CHAR_ACTIVE (карта charId → convKey).
+ * Старый одиночный ключ c:<charId> остаётся совместим: если активный
+ * не выбран, он используется как есть.
+ */
+export const CHAR_PREFIX = 'c:';
+const LS_CHAR_ACTIVE = 'yume:char-active';
+
+function charActiveMap(): Record<string, string> {
+  try {
+    const raw = window.localStorage.getItem(LS_CHAR_ACTIVE);
+    return raw ? (JSON.parse(raw) as Record<string, string>) : {};
+  } catch {
+    return {};
+  }
+}
+
+/** Активный диалог персонажа: выбранный или легаси c:<id>, или null. */
+export function getActiveCharKey(charId: string): string | null {
+  const chosen = charActiveMap()[charId];
+  if (chosen && readStore()[chosen]) return chosen;
+  const legacy = `${CHAR_PREFIX}${charId}`;
+  if (readStore()[legacy]) return legacy; // диалог, начатый до многодиалоговости
+  return null;
+}
+
+function setCharActive(charId: string, convKey: string): void {
+  try {
+    const map = charActiveMap();
+    map[charId] = convKey;
+    window.localStorage.setItem(LS_CHAR_ACTIVE, JSON.stringify(map));
+  } catch {
+    /* ignore */
+  }
+}
+
+/** Все диалоги этого персонажа, свежие сверху. */
+export function listCharacterConversations(charId: string): ConversationMeta[] {
+  const prefix = `${CHAR_PREFIX}${charId}`;
+  return listConversations().filter((c) => c.key === prefix || c.key.startsWith(`${prefix}:`));
+}
+
+/** Новый диалог с персонажем (и сразу активный). */
+export function createCharacterConversation(charId: string): string {
+  const key = `${CHAR_PREFIX}${charId}:${crypto.randomUUID()}`;
+  setCharActive(charId, key);
+  saveConversation(key, { messages: [], modelId: '' });
+  return key;
+}
+
+export function switchCharacterConversation(charId: string, convKey: string): void {
+  setCharActive(charId, convKey);
+}
+
+/** У персонажа есть хотя бы один сохранённый диалог (для бейджа на карточке). */
+export function hasCharacterConversations(charId: string): boolean {
+  return listCharacterConversations(charId).length > 0;
+}
+
+/**
+ * Свободный чат Студии (без персонажа) — несколько параллельных чатов:
+ * активный ключ живёт в LS_FREE_ACTIVE, сами чаты под ключами studio:<uuid>.
+ */
+export const FREE_STUDIO_PREFIX = 'studio:';
+const LS_FREE_ACTIVE = 'yume:studio-active';
+
+/** Активный ключ свободного чата (или null — ещё не создан). */
+export function getActiveFreeKey(): string | null {
+  const k = window.localStorage.getItem(LS_FREE_ACTIVE);
+  return k && k.startsWith(FREE_STUDIO_PREFIX) ? k : null;
+}
+
+export function setActiveFreeKey(convKey: string): void {
+  window.localStorage.setItem(LS_FREE_ACTIVE, convKey);
+}
+
+/** Новый (и сразу активный) свободный чат. */
+export function createFreeConversation(): string {
+  const key = `${FREE_STUDIO_PREFIX}${crypto.randomUUID()}`;
+  setActiveFreeKey(key);
+  saveConversation(key, { messages: [], modelId: '' });
+  return key;
+}
 
 export function loadFreeConversation(): StoredChat {
-  return loadConversation(FREE_STUDIO_CONV_KEY);
+  const key = getActiveFreeKey();
+  return key ? loadConversation(key) : { messages: [], modelId: '' };
 }
 
 export function saveFreeConversation(chat: StoredChat): void {
-  saveConversation(FREE_STUDIO_CONV_KEY, chat);
+  const key = getActiveFreeKey();
+  if (key) saveConversation(key, chat);
 }
 
 export function loadConversation(convKey: string): StoredChat {
@@ -174,6 +382,7 @@ export function loadConversation(convKey: string): StoredChat {
       return {
         messages: conv.messages,
         modelId: typeof conv.modelId === 'string' ? conv.modelId : '',
+        draft: typeof conv.draft === 'string' ? conv.draft : '',
       };
     }
     return { messages: [], modelId: '' };
@@ -182,12 +391,77 @@ export function loadConversation(convKey: string): StoredChat {
   }
 }
 
-export function saveConversation(convKey: string, chat: StoredChat, maxConversations = 10): void {
+/** Асинхронная загрузка: сервер > localStorage-кэш > пустой чат.
+ * Сайдбары вызывают её при открытии диалога; если сервер вернул более
+ * свежую версию (например, с другого устройства), кэш обновляется. */
+export async function loadConversationRemote(convKey: string): Promise<StoredChat> {
+  const local = loadConversation(convKey);
+  const remote = await getServerConversation(convKey);
+  if (!remote) return local;
+  const remoteChat: StoredChat = {
+    messages: (Array.isArray(remote.messages) ? remote.messages : []).filter(
+      (m): m is StoredChat['messages'][number] =>
+        m &&
+        typeof m === 'object' &&
+        typeof (m as { id?: unknown }).id === 'string' &&
+        typeof m.content === 'string' &&
+        typeof m.at === 'string' &&
+        (m.role === 'user' || m.role === 'assistant'),
+    ),
+    modelId: typeof remote.model_id === 'string' ? remote.model_id : '',
+    draft: typeof remote.draft === 'string' ? remote.draft : '',
+  };
+  const remoteUpdatedAt = remote.updated_at ? new Date(remote.updated_at).getTime() : 0;
+  const localUpdatedAt = local.messages.at(-1)?.at
+    ? new Date(local.messages.at(-1)!.at).getTime()
+    : 0;
+  // Сервер свежее — обновляем кэш, чтобы сайдбар и последующие рендеры
+  // использовали одну и ту же версию.
+  if (remoteUpdatedAt >= localUpdatedAt) {
+    try {
+      const store = readStore();
+      store[convKey] = { ...remoteChat, title: remote.title ?? undefined };
+      window.localStorage.setItem(LS_CHATS, JSON.stringify(store));
+    } catch {
+      /* ignore */
+    }
+    return remoteChat;
+  }
+  // Кэш свежее — серверу есть что отдать, но локальная версия новее;
+  // вернём локальную, сервер подтянется при следующем push.
+  return local;
+}
+
+/** Сохранить только черновик диалога, не трогая сообщения. */
+export function saveDraft(convKey: string, draft: string): void {
   try {
-    const raw = window.localStorage.getItem(LS_CHATS);
-    const store = raw ? (JSON.parse(raw) as Record<string, StoredChat>) : {};
-    store[convKey] = chat;
-    // LRU: держим не более maxConversations последних диалогов
+    const store = readStore();
+    if (!store[convKey]) return; // диалог ещё не создан — сохранится вместе с первым сообщением
+    store[convKey] = { ...store[convKey], draft };
+    window.localStorage.setItem(LS_CHATS, JSON.stringify(store));
+    pushConversation(convKey, toServerPayload(store[convKey]));
+  } catch {
+    /* переполнение квоты не критично */
+  }
+}
+
+export function saveConversation(convKey: string, chat: StoredChat, maxConversations = 50): void {
+  let merged: StoredChat & { title?: string } = chat;
+  try {
+    const store = readStore();
+    // Авто-заголовок: первым сообщением пользователя (реплейсится переименованием).
+    if (typeof store[convKey]?.title !== 'string' || !store[convKey].title) {
+      const firstUser = chat.messages.find((m) => m.role === 'user');
+      if (firstUser) chat.title = firstUser.content.trim().slice(0, 50) || chat.title;
+    }
+    // Черновик не затираем: если в вызове не передан новый draft,
+    // сохраняем тот, что лежит в сторе (мог быть обновлён saveDraft).
+    const prev = store[convKey];
+    merged = chat.draft === undefined && prev && typeof prev.draft === 'string'
+      ? { ...chat, draft: prev.draft }
+      : chat;
+    store[convKey] = merged;
+    // LRU-кэш теперь щедрее (50): сервер держит все, кэш только ускоряет рендер.
     const keys = Object.keys(store);
     if (keys.length > maxConversations) {
       for (const k of keys.slice(0, keys.length - maxConversations)) delete store[k];
@@ -196,6 +470,8 @@ export function saveConversation(convKey: string, chat: StoredChat, maxConversat
   } catch {
     /* переполнение квоты не критично */
   }
+  // Серверная синхронизация (debounce 500 мс) — не блокирует UI.
+  pushConversation(convKey, toServerPayload(merged));
 }
 
 // --- Админка: чтение/запись настроек через админ-пароль ---

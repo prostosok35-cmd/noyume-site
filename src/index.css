@@ -14,19 +14,17 @@
   ::selection {
     @apply bg-yume-500/30 text-white;
   }
-  /* Custom scrollbar */
+  /* Скроллбар без ползунка (как на мобильных браузерах): страница
+     скроллится колесом/тачем/клавиатурой, но «тамб» рядом со страницей
+     не рисуется. Кастомный широкий ползунок убран. */
+  html {
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+  }
   ::-webkit-scrollbar {
-    width: 8px;
-    height: 8px;
-  }
-  ::-webkit-scrollbar-track {
-    @apply bg-graphite-900;
-  }
-  ::-webkit-scrollbar-thumb {
-    @apply bg-graphite-600 rounded-full;
-  }
-  ::-webkit-scrollbar-thumb:hover {
-    @apply bg-yume-600;
+    width: 0;
+    height: 0;
+    display: none;
   }
 }
 
@@ -55,14 +53,34 @@
   .text-balance {
     text-wrap: balance;
   }
+  /* Анимация появления всегда играет (CSS animation), а не зависит от
+     IntersectionObserver: контент НИКОГДА не остаётся невидимым, если JS
+     off, вкладка не переключилась или observer не сработал. */
   .reveal {
-    opacity: 0;
-    transform: translateY(24px);
-    transition: opacity 0.6s ease-out, transform 0.6s ease-out;
+    animation: reveal-in 0.6s ease-out both;
+  }
+  @keyframes reveal-in {
+    from {
+      opacity: 0;
+      transform: translateY(24px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
   }
   .reveal.is-visible {
     opacity: 1;
     transform: translateY(0);
+  }
+  /* FWB-страховка: если кто-то вручную поставит opacity:0 — сбрасываем.
+     (конфликтов не будет, но гарантирует видимость) */
+  @media (prefers-reduced-motion: reduce) {
+    .reveal {
+      animation: none;
+      opacity: 1;
+      transform: none;
+    }
   }
   .scrollbar-hide::-webkit-scrollbar {
     display: none;
@@ -70,5 +88,98 @@
   .scrollbar-hide {
     -ms-overflow-style: none;
     scrollbar-width: none;
+  }
+  /* Плавное появление сообщения из-под поля ввода (перенос AnyChars). */
+  @keyframes msg-pop {
+    from {
+      opacity: 0;
+      transform: translateY(14px) scale(0.98);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+    }
+  }
+  .msg-enter {
+    animation: msg-pop 0.24s cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .msg-enter {
+      animation: none;
+    }
+  }
+  /* Скелетон-карточки: мягкая пульсация, глушится reduced-motion (AnyChars). */
+  @keyframes skeleton-pulse {
+    0% { opacity: 0.45; }
+    50% { opacity: 0.9; }
+    100% { opacity: 0.45; }
+  }
+  .skeleton-pulse {
+    background-color: rgba(255, 255, 255, 0.07);
+    animation: skeleton-pulse 1.6s ease-in-out infinite;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .skeleton-pulse {
+      animation: none;
+      opacity: 0.6;
+    }
+  }
+  /* Студия: смена провайдера — лист моделей выезжает снизу, строки
+     появляются по очереди (маленький, быстрый, не отвлекающий жест). */
+  @keyframes sheet-in {
+    from {
+      opacity: 0;
+      transform: translateY(10px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+  .studio-sheet-enter {
+    animation: sheet-in 0.26s cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+  @keyframes row-in {
+    from {
+      opacity: 0;
+      transform: translateX(-6px);
+    }
+    to {
+      opacity: 1;
+      transform: translateX(0);
+    }
+  }
+  .studio-row-enter {
+    animation: row-in 0.22s ease-out both;
+  }
+  /* Чат: «печатает» — три точки дышат по кругу. */
+  @keyframes typing-bounce {
+    0%, 80%, 100% { opacity: 0.25; transform: translateY(0); }
+    40% { opacity: 1; transform: translateY(-3px); }
+  }
+  .typing-dot {
+    animation: typing-bounce 1.15s infinite ease-in-out;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .studio-sheet-enter,
+    .studio-row-enter,
+    .typing-dot {
+      animation: none;
+    }
+  }
+  /* AnyChars, часть 4: фото в каталоге появляются плавно — мягкое
+     проявление после загрузки вместо резкой подгрузки. */
+  .img-fade {
+    opacity: 0;
+    transition: opacity 0.45s ease;
+  }
+  .img-fade.is-loaded {
+    opacity: 1;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .img-fade {
+      transition: none;
+      opacity: 1;
+    }
   }
 }

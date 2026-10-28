@@ -1,11 +1,7 @@
 import { ArrowLeft, ArrowRight, Users, Sparkles } from 'lucide-react';
 import { useRouter } from '@/router/Router';
 import { useLang } from '@/context/LanguageContext';
-import {
-  getWorldById,
-  getCharactersByWorld,
-  type WorldId,
-} from '@/data/content';
+import { useCatalog } from '@/context/CatalogContext';
 import SmartImage from '@/components/SmartImage';
 
 interface WorldPageProps {
@@ -15,7 +11,8 @@ interface WorldPageProps {
 export default function WorldPage({ worldId }: WorldPageProps) {
   const { navigate } = useRouter();
   const { t } = useLang();
-  const world = getWorldById(worldId as WorldId);
+  const { worlds, characters } = useCatalog();
+  const world = worlds.find((w) => w.id === worldId);
 
   if (!world) {
     return (
@@ -29,8 +26,8 @@ export default function WorldPage({ worldId }: WorldPageProps) {
     );
   }
 
-  const worldName = t.worlds[world.nameKey as keyof typeof t.worlds];
-  const chars = getCharactersByWorld(world.id);
+  const worldName = (t.worlds as Record<string, string>)[world.nameKey] ?? world.nameKey;
+  const chars = characters.filter((c) => c.worldId === world.id);
 
   return (
     <div className="relative z-10 px-4 sm:px-6 lg:px-8 pt-24 pb-12">

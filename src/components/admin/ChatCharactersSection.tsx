@@ -4,6 +4,7 @@ import {
   adminApi,
   type ChatCharacterRow,
 } from '@/utils/admin';
+import { mediaUrl } from '@/utils/media';
 import RecordModal, { ConfirmDelete, StatusBadge, LoadingSpinner, ErrorDisplay, EmptyState } from '@/components/admin/RecordModal';
 
 /**
@@ -14,7 +15,7 @@ import RecordModal, { ConfirmDelete, StatusBadge, LoadingSpinner, ErrorDisplay, 
 const fields = [
   { key: 'name', label: 'Name', type: 'text' as const, placeholder: 'NoYume-chan' },
   { key: 'tagline', label: 'Tagline (visible in list)', type: 'text' as const, placeholder: 'Ночная чародейка на твоей частоте' },
-  { key: 'avatar_url', label: 'Avatar URL', type: 'text' as const, placeholder: 'https://...' },
+  { key: 'avatar_url', label: 'Avatar', type: 'image' as const, mediaFolder: 'chat-avatars', placeholder: '/media/chat-avatars/moyo-nazvanie.png' },
   {
     key: 'category',
     label: 'Category',
@@ -26,6 +27,14 @@ const fields = [
   },
   { key: 'description', label: 'Description (shown on profile page)', type: 'textarea' as const, placeholder: 'Кто она, характер, почему интересно разговориться…' },
   { key: 'system_prompt', label: 'Persona prompt (sent by server)', type: 'textarea' as const, placeholder: 'Ты — ролевой собеседник… держись в образе…' },
+  { key: 'personality', label: 'Personality (личность: манера речи, ценности, слабости)', type: 'textarea' as const, placeholder: 'Дерзкая, но заботливая; говорит короткими фразами, любит шутить над собеседником…' },
+  { key: 'scenario', label: 'Scenario (сценарий: где вы, что происходит)', type: 'textarea' as const, placeholder: 'Поздний вечер, крыша многоэтажки, вы сидите рядом и смотрите на город…' },
+  { key: 'first_message', label: 'First message (приветствие, от лица персонажа)', type: 'textarea' as const, placeholder: '*оглядывается через плечо* О, ты всё-таки пришёл…' },
+  { key: 'alt_greetings', label: 'Alt greetings (альтернативные приветствия, каждое — абзац)', type: 'list' as const },
+  { key: 'example_dialogue', label: 'Example dialogue (примеры диалогов: {{user}} / {{char}})', type: 'textarea' as const, placeholder: '{{user}}: Привет!\n{{char}}: *усмехается* Ну надо же, ты жив…' },
+  { key: 'spontaneity', label: 'Spontaneity 0–100 (живость: неожиданные эмоции/ходы)', type: 'number' as const },
+  { key: 'mood', label: 'Mood (текущее состояние: tired / excited / flirty…)', type: 'text' as const, placeholder: 'весёлая, но немного уставшая' },
+  { key: 'unexpected_chance', label: 'Unexpected event chance 0–100 (%)', type: 'number' as const },
   { key: 'sort_order', label: 'Sort Order', type: 'number' as const },
   { key: 'is_active', label: 'Active', type: 'checkbox' as const },
 ];
@@ -124,7 +133,7 @@ export default function ChatCharactersSection() {
             >
               <div className="w-10 h-10 rounded-lg overflow-hidden border border-white/10 shrink-0 flex items-center justify-center bg-graphite-800">
                 {row.avatar_url ? (
-                  <img src={row.avatar_url} alt={row.name} className="w-full h-full object-cover" />
+                  <img src={mediaUrl(row.avatar_url)} alt={row.name} className="w-full h-full object-cover" />
                 ) : (
                   <Sparkles size={14} className="text-graphite-500" />
                 )}

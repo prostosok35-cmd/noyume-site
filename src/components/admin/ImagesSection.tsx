@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
-import { Plus, Pencil, Trash2, ArrowUp, ArrowDown } from 'lucide-react';
+import { Plus, Pencil, Trash2, ArrowUp, ArrowDown, ListPlus } from 'lucide-react';
 import { adminApi, type CharacterRow, type ImageRow } from '@/utils/admin';
 import RecordModal, { ConfirmDelete, LoadingSpinner, ErrorDisplay, EmptyState } from '@/components/admin/RecordModal';
 
@@ -20,6 +20,11 @@ export default function ImagesSection({ character }: ImagesSectionProps) {
   const [showModal, setShowModal] = useState(false);
   const [editing, setEditing] = useState<ImageRow | null>(null);
   const [deleteId, setDeleteId] = useState<string | null>(null);
+  // Массовый добавок: textarea с URL построчно.
+  const [bulkOpen, setBulkOpen] = useState(false);
+  const [bulkText, setBulkText] = useState('');
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const [bulkResult, setBulkResult] = useState<string | null>(null);
 
   const fetchImages = useCallback(async () => {
     setLoading(true);
@@ -37,6 +42,49 @@ export default function ImagesSection({ character }: ImagesSectionProps) {
   useEffect(() => {
     fetchImages();
   }, [fetchImages]);
+
+  /**
+   * Массовый добавок: вставляешь сколько угодно URL — по одному в строке,
+   * каждая строка создаёт картинку. Формат строки:
+   *   https://...stock.jpg | https://...full.jpg   (сток + 4K через «|»)
+   *   https://...one.jpg                           (один URL = и сток, и 4K)
+   * Комментарии (#) и пустые строки игнорируются.
+   */
+  const handleBulkAdd = async () => {
+    const lines = bulkText
+      .split('\n')
+      .map((l) => l.trim())
+      .filter((l) => l && !l.startsWith('#'));
+    if (lines.length === 0) return;
+    setBulkBusy(true);
+    setBulkResult(null);
+    let ok = 0;
+    let fail = 0;
+    // sort_order продолжаем после последней существующей картинки.
+    const startAt = images.length > 0 ? Math.max(...images.map((i) => i.sort_order ?? 0)) + 1 : 0;
+    for (let i = 0; i < lines.length; i++) {
+      const parts = lines[i].split('|').map((p) => p.trim());
+      const stock = parts[0] || '';
+      const full = parts[1] || stock;
+      try {
+        await adminApi.create('images', {
+          character_id: character.id,
+          stock_url: stock || null,
+          full_url: full || null,
+          sort_order: startAt + i,
+        });
+        ok++;
+      } catch {
+        fail++;
+      }
+    }
+    setBulkBusy(false);
+    setBulkResult(fail === 0 ? `Добавлено картинок: ${ok}` : `Добавлено: ${ok}, ошибок: ${fail}`);
+    if (ok > 0) {
+      setBulkText('');
+      await fetchImages();
+    }
+  };
 
   const handleSave = async (record: Record<string, unknown>) => {
     if (editing) {
@@ -80,17 +128,50 @@ export default function ImagesSection({ character }: ImagesSectionProps) {
         <h2 className="font-display text-lg font-bold text-white">
           Images for <span className="text-yume-300">{character.name}</span>
         </h2>
-        <button
-          onClick={() => {
-            setEditing(null);
-            setShowModal(true);
-          }}
-          className="btn-primary text-sm"
-        >
-          <Plus size={16} />
-          New Image
-        </button>
+        <div className="flex items-center gap-2">
+          <button onClick={() => setBulkOpen((v) => !v)} className="btn-outline text-sm">
+            <ListPlus size={16} />
+            Массово
+          </button>
+          <button
+            onClick={() => {
+              setEditing(null);
+              setShowModal(true);
+            }}
+            className="btn-primary text-sm"
+          >
+            <Plus size={16} />
+            New Image
+          </button>
+        </div>
       </div>
+
+      {bulkOpen && (
+        <div className="mb-4 rounded-xl border border-white/10 bg-graphite-900/60 p-4">
+          <p className="text-xs text-graphite-400 mb-2">
+            По одному URL в строке — каждая строка станет картинкой. Пара «сток | 4K» — через
+            вертикальную черту. Одиночный URL вставится и в сток, и в 4K. Порядок — сверху вниз,
+            сортировка продолжится после существующих картинок.
+          </p>
+          <textarea
+            value={bulkText}
+            onChange={(e) => setBulkText(e.target.value)}
+            rows={6}
+            placeholder={'https://cdn.example.com/miyabi-01.jpg | https://cdn.example.com/miyabi-01_4k.jpg\nhttps://cdn.example.com/miyabi-02.jpg\n# это комментарий — игнорируется'}
+            className="w-full px-3 py-2 rounded-lg bg-graphite-900 border border-white/10 text-white placeholder-graphite-600 focus:outline-none focus:border-yume-400/60 transition-colors text-sm font-mono"
+          />
+          <div className="flex items-center gap-3 mt-3">
+            <button
+              onClick={handleBulkAdd}
+              disabled={bulkBusy || !bulkText.trim()}
+              className="btn-primary text-sm disabled:opacity-50"
+            >
+              {bulkBusy ? 'Добавляю…' : 'Добавить все'}
+            </button>
+            {bulkResult && <span className="text-sm text-graphite-300">{bulkResult}</span>}
+          </div>
+        </div>
+      )}
 
       {error && <ErrorDisplay message={error} />}
 
