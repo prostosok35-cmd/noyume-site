@@ -23,6 +23,7 @@ import Support from '@/pages/Support';
 import Admin from '@/pages/Admin';
 import Generate from '@/pages/Generate';
 import Chat from '@/pages/Chat';
+import Game from '@/pages/Game';
 import Settings from '@/pages/Settings';
 
 function AppContent() {
@@ -68,6 +69,8 @@ function AppContent() {
         return <Generate />;
       case 'chat':
         return <Chat />;
+      case 'game':
+        return <Game />;
       case 'settings':
         return <Settings />;
       case 'world':

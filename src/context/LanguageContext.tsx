@@ -22,7 +22,7 @@ const MSG_RU = (n: number) => ruPlural(n, 'сообщение', 'сообщен�
 
 const dict = {
   en: {
-    nav: { home: 'Home', animeart: 'AnimeArt', packs: 'Packs', projects: 'Projects', support: 'Support', generate: 'Studio', chat: 'Chat' },
+    nav: { home: 'Home', animeart: 'AnimeArt', packs: 'Packs', projects: 'Projects', support: 'Support', generate: 'Studio', chat: 'Chat', game: 'Game' },
     yume: {
       balanceTitle: 'Yume tokens balance',
       panelTitle: 'Yume tokens',
@@ -452,7 +452,7 @@ const dict = {
     },
   },
   ru: {
-    nav: { home: 'Главная', animeart: 'AnimeArt', packs: 'Паки', projects: 'Проекты', support: 'Поддержка', generate: 'Студия', chat: 'Чат' },
+    nav: { home: 'Главная', animeart: 'AnimeArt', packs: 'Паки', projects: 'Проекты', support: 'Поддержка', generate: 'Студия', chat: 'Чат', game: 'Игра' },
     yume: {
       balanceTitle: 'Баланс Yume-токенов',
       panelTitle: 'Yume-токены',

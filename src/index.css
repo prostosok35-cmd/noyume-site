@@ -183,3 +183,19 @@
     }
   }
 }
+
+/* Игра: «+N» при тапе — всплывает и растворяется (duже «сочность» без библиотек). */
+@keyframes tap-pop {
+  0% { opacity: 0; transform: translate(-50%, 8px) scale(0.85); }
+  25% { opacity: 1; transform: translate(-50%, 0) scale(1.06); }
+  100% { opacity: 0; transform: translate(-50%, -38px) scale(1); }
+}
+.tap-pop {
+  animation: tap-pop 0.7s ease-out both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .tap-pop {
+    animation: none;
+    opacity: 0;
+  }
+}
