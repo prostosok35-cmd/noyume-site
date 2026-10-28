@@ -24,6 +24,7 @@ interface AdminRequest {
 
 const TABLES = [
   "chat_characters",
+  "game_looks",
   "ai_models",
   "ai_settings", // single-row: тумблер auto_check правится из AI Models
   "worlds",

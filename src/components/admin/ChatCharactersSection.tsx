@@ -1,8 +1,9 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import { Plus, Pencil, Trash2, MessageCircle, Sparkles } from 'lucide-react';
 import {
   adminApi,
   type ChatCharacterRow,
+  type WorldRow,
 } from '@/utils/admin';
 import { mediaUrl } from '@/utils/media';
 import RecordModal, { ConfirmDelete, StatusBadge, LoadingSpinner, ErrorDisplay, EmptyState } from '@/components/admin/RecordModal';
@@ -12,7 +13,7 @@ import RecordModal, { ConfirmDelete, StatusBadge, LoadingSpinner, ErrorDisplay, 
  * видит только имя/аватар/tagline. Категория sfw|adult: 18+ карточки
  * в чате заперты, пока не включён взрослый режим.
  */
-const fields = [
+const baseFields = [
   { key: 'name', label: 'Name', type: 'text' as const, placeholder: 'NoYume-chan' },
   { key: 'tagline', label: 'Tagline (visible in list)', type: 'text' as const, placeholder: 'Ночная чародейка на твоей частоте' },
   { key: 'avatar_url', label: 'Avatar', type: 'image' as const, mediaFolder: 'chat-avatars', placeholder: '/media/chat-avatars/moyo-nazvanie.png' },
@@ -41,6 +42,8 @@ const fields = [
 
 export default function ChatCharactersSection() {
   const [rows, setRows] = useState<ChatCharacterRow[]>([]);
+  /** Миры нужны для селекта: персонаж привязан к миру и в чате, и в игре. */
+  const [worlds, setWorlds] = useState<WorldRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [showModal, setShowModal] = useState(false);
@@ -63,6 +66,40 @@ export default function ChatCharactersSection() {
   useEffect(() => {
     fetchRows();
   }, [fetchRows]);
+
+  useEffect(() => {
+    let alive = true;
+    adminApi
+      .list('worlds')
+      .then((data) => alive && setWorlds((data as WorldRow[]) ?? []))
+      .catch(() => alive && setWorlds([]));
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  /**
+   * Поля формы: мир вставляется третьим (после имени и tagline). useMemo —
+   * потому что RecordModal сбрасывает черновик при смене идентичности массива,
+   * и новая ссылка на каждом рендере стёрла бы ввод.
+   */
+  const fields = useMemo(
+    () => [
+      baseFields[0],
+      baseFields[1],
+      {
+        key: 'world_id',
+        label: 'Мир (игра и каталог; пусто — без мира)',
+        type: 'select' as const,
+        options: [
+          { value: '', label: '— без мира —' },
+          ...worlds.map((w) => ({ value: w.id, label: w.name })),
+        ],
+      },
+      ...baseFields.slice(2),
+    ],
+    [worlds],
+  );
 
   const handleSave = async (record: Record<string, unknown>) => {
     if (editing) {

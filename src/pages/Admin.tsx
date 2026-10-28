@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
-import { Lock, LogOut, Globe2, Users, Image, Package, ArrowLeft, ArrowRight, Wand2, KeyRound, MessageCircle, Boxes, Home, Activity } from 'lucide-react';
+import { Lock, LogOut, Globe2, Users, Image, Package, ArrowLeft, ArrowRight, Wand2, KeyRound, MessageCircle, Boxes, Home, Activity, Gamepad2 } from 'lucide-react';
 import { useRouter } from '@/router/Router';
 import {
   getAdminPassword,
@@ -18,8 +18,19 @@ import AiProviderSection from '@/components/admin/AiProviderSection';
 import ChatCharactersSection from '@/components/admin/ChatCharactersSection';
 import AiModelsSection from '@/components/admin/AiModelsSection';
 import AiUsageSection from '@/components/admin/AiUsageSection';
+import GameLooksSection from '@/components/admin/GameLooksSection';
 
-type Section = 'worlds' | 'characters' | 'images' | 'products' | 'assistant' | 'ai' | 'chat' | 'models' | 'usage';
+type Section =
+  | 'worlds'
+  | 'characters'
+  | 'images'
+  | 'products'
+  | 'assistant'
+  | 'ai'
+  | 'chat'
+  | 'game'
+  | 'models'
+  | 'usage';
 
 /** Выбор мира перед Characters (если пришли напрямую в сайдбаре). */
 function WorldPicker({ worlds, onPick }: { worlds: WorldRow[]; onPick: (w: WorldRow) => void }) {
@@ -254,6 +265,7 @@ export default function Admin() {
   ];
   const aiItems: { id: Section; label: string; icon: typeof Globe2 }[] = [
     { id: 'chat', label: 'Chat Characters', icon: MessageCircle },
+    { id: 'game', label: 'Игра · образы', icon: Gamepad2 },
     { id: 'models', label: 'AI Models', icon: Boxes },
     { id: 'usage', label: 'Расход AI', icon: Activity },
     { id: 'assistant', label: 'AI Assistant', icon: Wand2 },
@@ -365,6 +377,8 @@ export default function Admin() {
             <AiProviderSection />
           ) : section === 'chat' ? (
             <ChatCharactersSection />
+          ) : section === 'game' ? (
+            <GameLooksSection />
           ) : section === 'models' ? (
             <AiModelsSection />
           ) : section === 'usage' ? (

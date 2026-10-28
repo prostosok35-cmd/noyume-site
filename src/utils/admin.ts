@@ -109,6 +109,8 @@ export interface ProductIncludeLink {
 
 export interface ChatCharacterRow {
   id: string;
+  /** Мир персонажа: связывает карточку чата с игрой и миром на сайте. */
+  world_id: string | null;
   name: string;
   tagline: string | null;
   avatar_url: string | null;
@@ -125,6 +127,22 @@ export interface ChatCharacterRow {
   spontaneity: number | null;
   mood: string | null;
   unexpected_chance: number | null;
+  sort_order: number;
+  is_active: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+/** Образ персонажа — предмет коллекции в игре. */
+export interface GameLookRow {
+  id: string;
+  character_id: string;
+  title: string;
+  art_url: string | null;
+  rarity: number;
+  /** Цена в очках за тапы. */
+  price: number;
+  quote: string | null;
   sort_order: number;
   is_active: boolean;
   created_at: string;
