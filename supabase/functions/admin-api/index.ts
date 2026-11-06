@@ -1,5 +1,6 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2.57.4";
+import { r2Delete, r2PublicUrl, r2Put } from "../_shared/r2.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -42,7 +43,6 @@ const AI_SETTINGS_COLUMNS = new Set(["auto_check", "system_prompt", "allowed_mod
 /** Разрешённые форматы обложек и лимит (2 МБ достаточно для cover/avatars). */
 const ALLOWED_IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
 const MAX_IMAGE_BYTES = 2 * 1024 * 1024;
-const COVERS_BUCKET = "covers";
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -211,10 +211,11 @@ Deno.serve(async (req: Request) => {
         ? Number(ttlDays)
         : 7;
       const path = `user-uploads/${deviceKey.slice(0, 36)}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}${ext}`;
-      const { error: upErr } = await admin.storage
-        .from("user-uploads")
-        .upload(path, bytes, { contentType, upsert: false });
-      if (upErr) return errorResponse(upErr.message, 500);
+      try {
+        await r2Put(path, bytes, contentType);
+      } catch (e) {
+        return errorResponse(e instanceof Error ? e.message : "R2: загрузка не удалась", 500);
+      }
       const expiresAt = new Date(Date.now() + ttl * 24 * 60 * 60 * 1000).toISOString();
       const { data: rec, error: recErr } = await admin.from("user_files").insert({
         device_key: deviceKey,
@@ -255,12 +256,12 @@ Deno.serve(async (req: Request) => {
         : contentType === "image/jpeg" ? ".jpg"
         : contentType === "image/webp" ? ".webp" : ".gif";
       const path = `covers/${Date.now()}-${Math.random().toString(36).slice(2, 8)}${ext}`;
-      const { error: upErr } = await admin.storage
-        .from(COVERS_BUCKET)
-        .upload(path, bytes, { contentType, upsert: false });
-      if (upErr) return errorResponse(upErr.message, 500);
-      const { data: pub } = admin.storage.from(COVERS_BUCKET).getPublicUrl(path);
-      return jsonResponse({ url: pub.publicUrl });
+      try {
+        await r2Put(path, bytes, contentType);
+      } catch (e) {
+        return errorResponse(e instanceof Error ? e.message : "R2: загрузка не удалась", 500);
+      }
+      return jsonResponse({ url: r2PublicUrl(path) });
     }
 
     if (action === "replace_links") {
@@ -312,7 +313,12 @@ Deno.serve(async (req: Request) => {
         .eq("id", fileId)
         .maybeSingle();
       if (!rec) return errorResponse("File not found for this owner", 404);
-      await admin.storage.from("user-uploads").remove([rec.storage_path.replace(/^user-uploads\//, "")] as unknown as string[]);
+      // storage_path хранится полным ключом объекта в бакете (user-uploads/...).
+      try {
+        await r2Delete(rec.storage_path);
+      } catch {
+        /* объекта может уже не быть — строку всё равно убираем */
+      }
       await admin.from("user_files").delete().eq("device_key", deviceKey).eq("id", fileId);
       return jsonResponse({ success: true });
     }

@@ -2,14 +2,34 @@ import { useState, useEffect, useCallback } from 'react';
 import { Plus, Pencil, Trash2, ArrowUp, ArrowDown, ListPlus } from 'lucide-react';
 import { adminApi, type CharacterRow, type ImageRow } from '@/utils/admin';
 import RecordModal, { ConfirmDelete, LoadingSpinner, ErrorDisplay, EmptyState } from '@/components/admin/RecordModal';
+import { ART_MAX_SIDE } from '@/utils/imageFile';
 
 interface ImagesSectionProps {
   character: CharacterRow;
 }
 
+/**
+ * Арты галереи: файл льётся в Cloudflare R2 (admin-api → upload-media),
+ * разрешение до 2560 px, чтобы 4K-колонка не превращалась в обложку.
+ * URL по-прежнему можно вставить руками — например, на старые Pexels-арты.
+ */
 const imageFields = [
-  { key: 'stock_url', label: 'Stock URL', type: 'text' as const, placeholder: 'https://...' },
-  { key: 'full_url', label: 'Full (4K) URL', type: 'text' as const, placeholder: 'https://...' },
+  {
+    key: 'stock_url',
+    label: 'Сток-арт (превью)',
+    type: 'image' as const,
+    mediaFolder: 'art',
+    imageMaxSide: ART_MAX_SIDE,
+    placeholder: 'https://...',
+  },
+  {
+    key: 'full_url',
+    label: '4K-арт (если пусто — возьмётся сток)',
+    type: 'image' as const,
+    mediaFolder: 'art',
+    imageMaxSide: ART_MAX_SIDE,
+    placeholder: 'https://...',
+  },
   { key: 'sort_order', label: 'Sort Order', type: 'number' as const },
 ];
 
@@ -87,10 +107,13 @@ export default function ImagesSection({ character }: ImagesSectionProps) {
   };
 
   const handleSave = async (record: Record<string, unknown>) => {
+    // 4K не обязателен: если загрузили только сток, он же станет полной версией.
+    const payload = { ...record };
+    if (!payload.full_url && payload.stock_url) payload.full_url = payload.stock_url;
     if (editing) {
-      await adminApi.update('images', editing.id, record);
+      await adminApi.update('images', editing.id, payload);
     } else {
-      await adminApi.create('images', { ...record, character_id: character.id });
+      await adminApi.create('images', { ...payload, character_id: character.id });
     }
     await fetchImages();
   };
@@ -151,7 +174,8 @@ export default function ImagesSection({ character }: ImagesSectionProps) {
           <p className="text-xs text-graphite-400 mb-2">
             По одному URL в строке — каждая строка станет картинкой. Пара «сток | 4K» — через
             вертикальную черту. Одиночный URL вставится и в сток, и в 4K. Порядок — сверху вниз,
-            сортировка продолжится после существующих картинок.
+            сортировка продолжится после существующих картинок. Это только ссылки; файлы с
+            компьютера заливаются через New Image — они уходят в R2.
           </p>
           <textarea
             value={bulkText}
@@ -178,7 +202,7 @@ export default function ImagesSection({ character }: ImagesSectionProps) {
       {loading ? (
         <LoadingSpinner />
       ) : images.length === 0 ? (
-        <EmptyState message="No images yet. Add image URLs manually." />
+        <EmptyState message="Артов пока нет. Нажми New Image и загрузи файл — он уйдёт в R2, ссылка подставится сама." />
       ) : (
         <div className="space-y-2">
           {images.map((img, idx) => (

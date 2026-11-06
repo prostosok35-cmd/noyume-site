@@ -1,10 +1,11 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2.57.4";
+import { r2Delete } from "../_shared/r2.ts";
 
 /**
  * Ежедневная (pg_cron) очистка просроченных временных файлов:
  * из user_files берутся строки с expires_at < now() и deleted_at is null,
- * их объекты стираются из приватного бакета user-uploads (service_role),
+ * их объекты стираются из R2 по полному ключу storage_path,
  * строки помечаются deleted_at. Ничего не авторизуем: крон дёргает её
  * напрямую, функция ничего не выдаёт наружу, кроме счётчиков.
  */
@@ -24,11 +25,13 @@ Deno.serve(async (_req: Request) => {
 
   let removed = 0;
   for (const rec of expired ?? []) {
-    // путь в бакете храним с префиксом user-uploads/: бакет выбирается отдельно.
-    const path = rec.storage_path.replace(/^user-uploads\//, "");
-    const { error: rmError } = await admin.storage.from("user-uploads").remove([path]);
-    if (!rmError) removed++;
-    // Помечаем вне зависимости от результата Storage (объект может уже отсутствовать).
+    // storage_path — полный ключ объекта в бакете R2 (с префиксом user-uploads/).
+    try {
+      await r2Delete(rec.storage_path);
+      removed++;
+    } catch {
+      /* объект мог истечь ранее — строку всё равно помечаем */
+    }
     await admin.from("user_files").update({ deleted_at: new Date().toISOString() }).eq("id", rec.id);
   }
 

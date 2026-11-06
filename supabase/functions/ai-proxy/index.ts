@@ -1,4 +1,5 @@
 import { createClient, type SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { r2Put, r2SignedUrl } from "../_shared/r2.ts";
 
 /** Клиент без сгенерированных типов БД: имена таблиц и RPC проверяет сам PostgREST. */
 type Db = SupabaseClient;
@@ -1028,7 +1029,7 @@ async function handleVeniceVideo(
       });
       const mime = (res.headers.get("content-type") ?? "").split(";")[0];
       if (mime.startsWith("video/")) {
-        return jsonResponse({ url: await storeVideo(admin, await res.arrayBuffer(), mime) });
+        return jsonResponse({ url: await storeVideo(await res.arrayBuffer(), mime) });
       }
       const state = (await res.json().catch(() => ({}))) as { status?: string; error?: string };
       if (state.status === "COMPLETED") {
@@ -1036,7 +1037,7 @@ async function handleVeniceVideo(
         const file = await fetch(queued.download_url);
         if (!file.ok) throw new Error(`Не удалось скачать видео (${file.status})`);
         const outMime = (file.headers.get("content-type") ?? "video/mp4").split(";")[0];
-        return jsonResponse({ url: await storeVideo(admin, await file.arrayBuffer(), outMime) });
+        return jsonResponse({ url: await storeVideo(await file.arrayBuffer(), outMime) });
       }
       if (state.status && state.status !== "PROCESSING" && state.status !== "QUEUED") {
         throw new Error(`Venice: ${state.status} ${state.error ?? ""}`.trim());
@@ -1050,24 +1051,11 @@ async function handleVeniceVideo(
   }
 }
 
-/** mp4 → приватный бакет user-uploads, наружу — signed URL на 7 дней. */
-async function storeVideo(
-  admin: Db,
-  bytes: ArrayBuffer,
-  mime: string,
-): Promise<string> {
+/** mp4 → R2 (закрытый бакет, если задан), наружу — подписанная ссылка на 7 дней. */
+async function storeVideo(bytes: ArrayBuffer, mime: string): Promise<string> {
   const path = `ai-videos/${crypto.randomUUID()}.mp4`;
-  const { error } = await admin.storage
-    .from("user-uploads")
-    .upload(path, new Blob([bytes], { type: mime }), { contentType: mime, upsert: false });
-  if (error) throw new Error(`Storage: ${error.message}`);
-  const { data, error: signError } = await admin.storage
-    .from("user-uploads")
-    .createSignedUrl(path, 60 * 60 * 24 * 7);
-  if (signError || !data?.signedUrl) {
-    throw new Error(`Storage: ${signError?.message ?? "не удалось подписать ссылку"}`);
-  }
-  return data.signedUrl;
+  await r2Put(path, new Uint8Array(bytes), mime);
+  return r2SignedUrl(path, 60 * 60 * 24 * 7);
 }
 
 /**

@@ -12,7 +12,10 @@
 const MAX_SOURCE_BYTES = 20 * 1024 * 1024;
 /** Целевой размер после сжатия: сервер разрешает до 2 МБ. */
 const TARGET_BYTES = 1.8 * 1024 * 1024;
+/** Обложки и аватары: 1600 px достаточно, файл лёгкий. */
 const MAX_SIDE = 1600;
+/** Арты и обои в галерее: 2560 px, иначе 4K-поле теряет смысл. */
+export const ART_MAX_SIDE = 2560;
 
 export interface PreparedImage {
   /** data:image/webp;base64,… (или исходный gif, если он маленький). */
@@ -77,8 +80,16 @@ function render(
 
 /**
  * Готовит файл к загрузке. Бросает понятную ошибку вместо падения вкладки.
+ *
+ * maxSide — длинная сторона после сжатия: 1600 для обложек, 2560 для артов
+ * (ART_MAX_SIDE). Качество всё равно подбирается так, чтобы влезть в лимит
+ * сервера, поэтому 4K-исходник может ужаться сильнее, но не потеряет
+ * разрешение до «обложки».
  */
-export async function prepareImageUpload(file: File): Promise<PreparedImage> {
+export async function prepareImageUpload(
+  file: File,
+  options: { maxSide?: number } = {},
+): Promise<PreparedImage> {
   if (!ALLOWED.has(file.type)) {
     throw new Error('Только PNG, JPEG, WebP или GIF');
   }
@@ -98,9 +109,19 @@ export async function prepareImageUpload(file: File): Promise<PreparedImage> {
   }
 
   const source = await decode(file);
-  let dataUrl = render(source, MAX_SIDE, 0.88);
-  if (dataUrl.length > TARGET_BYTES) dataUrl = render(source, 1280, 0.75);
-  if (dataUrl.length > TARGET_BYTES) dataUrl = render(source, 1024, 0.68);
+  const maxSide = Math.max(512, Math.round(options.maxSide ?? MAX_SIDE));
+  // Ступени вниз: сначала полный размер, потом 80% и 60% — качество падает
+  // постепенно, а картинка не прыгает ниже разумного минимума.
+  const steps: Array<[number, number]> = [
+    [maxSide, 0.9],
+    [Math.round(maxSide * 0.8), 0.8],
+    [Math.round(maxSide * 0.6), 0.72],
+  ];
+  let dataUrl = '';
+  for (const [side, quality] of steps) {
+    dataUrl = render(source, side, quality);
+    if (dataUrl.length <= TARGET_BYTES) break;
+  }
   if ('close' in source) source.close();
 
   if (dataUrl.length > TARGET_BYTES) {

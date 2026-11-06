@@ -28,5 +28,6 @@ dist-ssr
 screenshots/
 *.tsbuildinfo
 supabase/.temp/
+supabase/.env.r2
 .admin-api.log
 /freebuff-sites-build/

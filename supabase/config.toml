@@ -1,0 +1,18 @@
+# Конфиг Supabase CLI. Нужен, чтобы `supabase functions deploy`
+# знал проект: без project_id CLI 3.x отказывается деплоить.
+project_id = "mglifhhiemuvbiwjjkdj"
+
+[functions.admin-api]
+verify_jwt = false
+
+[functions.ai-proxy]
+verify_jwt = false
+
+[functions.user-media-cleanup]
+verify_jwt = false
+
+[functions.game-api]
+verify_jwt = false
+
+[functions.ai-health]
+verify_jwt = false

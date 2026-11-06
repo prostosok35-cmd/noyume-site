@@ -9,8 +9,10 @@ interface Field {
   type: 'text' | 'textarea' | 'number' | 'checkbox' | 'select' | 'image' | 'list';
   options?: { value: string; label: string }[];
   placeholder?: string;
-  /** Для type === 'image': к какому разделу привязать файл в Storage. */
+  /** Для type === 'image': к какому разделу относится файл (R2, ключ covers/...). */
   mediaFolder?: string;
+  /** Для type === 'image': длинная сторона после сжатия (арты — 2560). */
+  imageMaxSide?: number;
 }
 
 interface RecordModalProps {
@@ -33,7 +35,7 @@ export default function RecordModal({ title, fields, initial, onSave, onClose }:
     setError('');
     setUploadingKey(field.key);
     try {
-      const url = await adminApi.uploadMedia(file);
+      const url = await adminApi.uploadMedia(file, { maxSide: field.imageMaxSide });
       setRecord((cur) => ({ ...cur, [field.key]: url }));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Upload failed');
@@ -117,9 +119,9 @@ export default function RecordModal({ title, fields, initial, onSave, onClose }:
                     />
                   ) : (
                     <div className="flex h-20 flex-col items-center justify-center rounded-lg border border-dashed border-white/15 text-xs text-graphite-500 px-3 text-center">
-                      <span>Обложка не задана</span>
+                      <span>Файл не выбран</span>
                       <span className="text-[10px] mt-1 text-graphite-600">
-                        Положи картинку в папку site-media/{f.mediaFolder}/ в проекте и впиши сюда /media/{f.mediaFolder ?? ''}/имя-файла.png
+                        «Загрузить файл» — картинка уйдёт в Cloudflare R2, ссылка подставится сама. Готовый URL тоже можно вставить.
                       </span>
                     </div>
                   )}

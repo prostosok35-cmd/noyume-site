@@ -236,12 +236,13 @@ export const adminApi = {
   /** Расход AI: сутки (по умолчанию сегодня, UTC) + итоги за 7 дней. */
   aiUsage: (day?: string) => adminCall('ai-usage', { day }) as Promise<AiUsageSnapshot>,
 
-  /** Загрузка обложки/аватара в Storage (бакет covers) через admin-api.
+  /** Загрузка обложки/аватара/арта в Cloudflare R2 через admin-api.
    * Картинка сначала ужимается на клиенте (prepareImageUpload): фото с
    * телефона иначе морозило вкладку, а сервер принимает ≤2 МБ.
-   * Ответ — { url } публичной ссылки. */
-  uploadMedia: async (file: File): Promise<string> => {
-    const prepared = await prepareImageUpload(file);
+   * maxSide — 1600 для обложек, ART_MAX_SIDE (2560) для артов галереи.
+   * Ответ — { url } публичной ссылки на объект в бакете. */
+  uploadMedia: async (file: File, options: { maxSide?: number } = {}): Promise<string> => {
+    const prepared = await prepareImageUpload(file, options);
     const result = (await adminCall('upload-media', {
       fileName: prepared.fileName,
       contentType: prepared.contentType,
