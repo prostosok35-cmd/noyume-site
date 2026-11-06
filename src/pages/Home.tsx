@@ -5,11 +5,7 @@ import { useLang } from '@/context/LanguageContext';
 import { useCatalog } from '@/context/CatalogContext';
 import { subscribeGenerations, type GeneratedArt } from '@/data/generations';
 import GeneratedArtCard from '@/components/GeneratedArtCard';
-import {
-  artworks,
-  packs,
-  projects,
-} from '@/data/content';
+import { projects } from '@/data/content';
 import ArtworkCard from '@/components/ArtworkCard';
 import PackCard from '@/components/PackCard';
 import SectionHeader from '@/components/SectionHeader';
@@ -18,7 +14,7 @@ import SmartImage from '@/components/SmartImage';
 export default function Home() {
   const { navigate } = useRouter();
   const { t } = useLang();
-  const { worlds, characters } = useCatalog();
+  const { worlds, characters, packs, artworks } = useCatalog();
   const [generations, setGenerations] = useState<readonly GeneratedArt[]>([]);
 
   useEffect(() => subscribeGenerations(setGenerations), []);
@@ -148,7 +144,7 @@ export default function Home() {
             />
           </div>
           <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
-            {characters.map((char, i) => (
+            {characters.slice(0, 6).map((char, i) => (
               <div
                 key={char.id}
                 className="reveal"
@@ -202,7 +198,7 @@ export default function Home() {
             />
           </div>
           <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
-            {packs.map((pack, i) => (
+            {packs.slice(0, 6).map((pack, i) => (
               <div
                 key={pack.id}
                 className="reveal"

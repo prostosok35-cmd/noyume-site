@@ -12,12 +12,7 @@ import {
 import { useRouter } from '@/router/Router';
 import { useLang } from '@/context/LanguageContext';
 import { useCatalog } from '@/context/CatalogContext';
-import {
-  getPacksByCharacter,
-  getFullCollectionsByCharacter,
-  calculateCollectionDiscount,
-  totalImagesInCollection,
-} from '@/data/content';
+import { calculateCollectionDiscount, totalImagesInCollection } from '@/data/content';
 import SmartImage from '@/components/SmartImage';
 import PackCard from '@/components/PackCard';
 
@@ -28,7 +23,7 @@ interface CharacterPageProps {
 export default function CharacterPage({ characterId }: CharacterPageProps) {
   const { navigate } = useRouter();
   const { t } = useLang();
-  const { worlds, characters } = useCatalog();
+  const { worlds, characters, packs, collections } = useCatalog();
   const [checkoutCollectionId, setCheckoutCollectionId] = useState<string | null>(null);
   const character = characters.find((c) => c.id === characterId);
 
@@ -48,9 +43,9 @@ export default function CharacterPage({ characterId }: CharacterPageProps) {
   const worldName = world
     ? (t.worlds as Record<string, string>)[world.nameKey] ?? world.nameKey
     : '';
-  const charPacks = getPacksByCharacter(character.id);
+  const charPacks = packs.filter((p) => p.characterId === character.id);
   const imagesAcrossPacks = charPacks.reduce((sum, p) => sum + p.imageCount, 0);
-  const fullCollections = getFullCollectionsByCharacter(character.id);
+  const fullCollections = collections.filter((c) => c.characterId === character.id);
   const checkoutCollection = fullCollections.find((c) => c.id === checkoutCollectionId) ?? null;
 
   return (
@@ -129,8 +124,8 @@ export default function CharacterPage({ characterId }: CharacterPageProps) {
         )}
         <div className="grid sm:grid-cols-2 gap-5 mb-12">
           {fullCollections.map((collection) => {
-            const discount = calculateCollectionDiscount(collection);
-            const totalImages = totalImagesInCollection(collection);
+            const discount = calculateCollectionDiscount(collection, packs);
+            const totalImages = totalImagesInCollection(collection, packs);
             return (
               <div key={collection.id} className="reveal card p-6 border-yume-400/20 flex flex-col">
                 <div className="flex items-center gap-2 mb-3">
@@ -239,7 +234,7 @@ export default function CharacterPage({ characterId }: CharacterPageProps) {
                   ] ?? checkoutCollection.nameKey}
                 </p>
                 <p className="text-xs text-graphite-400">
-                  {totalImagesInCollection(checkoutCollection)} {t.character.images} &bull;{' '}
+                  {totalImagesInCollection(checkoutCollection, packs)} {t.character.images} &bull;{' '}
                   {checkoutCollection.quality}
                 </p>
               </div>

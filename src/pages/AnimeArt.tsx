@@ -1,12 +1,18 @@
 import { useState, useRef } from 'react';
-import { artworks, type ArtFilterCategory, type ArtCategory } from '@/data/content';
+import type { ArtFilterCategory, ArtCategory } from '@/data/content';
 import { useRouter } from '@/router/Router';
 import { useLang } from '@/context/LanguageContext';
+import { useCatalog } from '@/context/CatalogContext';
 import ArtworkCard from '@/components/ArtworkCard';
+
+/** «Latest» — лента свежих загрузок, а не отдельная категория в БД. */
+const LATEST_LIMIT = 60;
 
 export default function AnimeArt() {
   const { navigate } = useRouter();
   const { t } = useLang();
+  // Арты из БД: всё, что загружено в админке, видно здесь без пересборки.
+  const { artworks, loading } = useCatalog();
   const [filter, setFilter] = useState<ArtFilterCategory>('All');
   const scrollRef = useRef<HTMLDivElement>(null);
 
@@ -28,9 +34,17 @@ export default function AnimeArt() {
     'Original',
   ];
 
+  // Пустые категории не показываем: фильтр, за которым ничего нет, только путает.
+  const availableFilters = filters.filter((f) => {
+    if (f === 'All' || f === 'Latest') return artworks.length > 0;
+    return artworks.some((a) => a.category === f);
+  });
+
   const filtered =
     filter === 'All'
       ? artworks
+      : filter === 'Latest'
+      ? artworks.slice(0, LATEST_LIMIT)
       : artworks.filter((a) => a.category === (filter as ArtCategory));
 
   return (
@@ -42,7 +56,7 @@ export default function AnimeArt() {
           className="reveal flex gap-2 mb-6 overflow-x-auto pb-2 -mx-3 px-3 sm:mx-0 sm:px-0 sm:flex-wrap scrollbar-hide"
           style={{ scrollbarWidth: 'none' }}
         >
-          {filters.map((f) => (
+          {(availableFilters.length > 1 ? availableFilters : filters).map((f) => (
             <button
               key={f}
               onClick={() => setFilter(f)}
@@ -69,7 +83,7 @@ export default function AnimeArt() {
           ))}
         </div>
 
-        {filtered.length === 0 && (
+        {!loading && filtered.length === 0 && (
           <p className="text-center text-graphite-400 py-20">
             {t.animeart.empty}
           </p>

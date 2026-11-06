@@ -1,7 +1,11 @@
 import supabase from '@/utils/supabase';
 import { prepareImageUpload } from '@/utils/imageFile';
+import { CATALOG_CHANGED_EVENT } from '@/context/CatalogContext';
 
 const ADMIN_PASSWORD_KEY = 'noyume_admin_password';
+
+/** Действия, после которых витрине нужно перечитать каталог. */
+const WRITE_ACTIONS = new Set(['create', 'update', 'delete', 'replace_links']);
 
 export function getAdminPassword(): string | null {
   return sessionStorage.getItem(ADMIN_PASSWORD_KEY);
@@ -38,6 +42,11 @@ async function adminCall(action: string, payload: Record<string, unknown> = {}):
   const data = await response.json();
   if (!response.ok) {
     throw new Error(data.error || 'Request failed');
+  }
+
+  // Запись в каталог — говорим витрине перечитать данные без перезагрузки.
+  if (WRITE_ACTIONS.has(action)) {
+    window.dispatchEvent(new Event(CATALOG_CHANGED_EVENT));
   }
   return data;
 }

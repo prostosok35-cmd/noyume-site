@@ -2,14 +2,13 @@ import { ArrowRight, Users } from 'lucide-react';
 import { useRouter } from '@/router/Router';
 import { useLang } from '@/context/LanguageContext';
 import { useCatalog } from '@/context/CatalogContext';
-import { getCharactersByWorld, type WorldId } from '@/data/content';
 import SmartImage from '@/components/SmartImage';
 
 export default function Packs() {
   const { navigate } = useRouter();
   const { t } = useLang();
-  // Миры из БД (админка) с фолбэком на статику.
-  const { worlds, loading, error } = useCatalog();
+  // Миры и персонажи из БД (админка) с фолбэком на статику.
+  const { worlds, characters, loading, error } = useCatalog();
 
   return (
     <div className="relative z-10 px-4 sm:px-6 lg:px-8 pt-24 pb-12">
@@ -36,7 +35,7 @@ export default function Packs() {
           {worlds.map((world, i) => {
             const worldName =
               (t.worlds as Record<string, string>)[world.nameKey] ?? world.nameKey;
-            const chars = getCharactersByWorld(world.id as WorldId);
+            const chars = characters.filter((c) => c.worldId === world.id);
             return (
               <div
                 key={world.id}

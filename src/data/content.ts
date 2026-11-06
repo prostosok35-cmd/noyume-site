@@ -116,13 +116,16 @@ export function getFullCollectionsByCharacter(
   return fullCollections.filter((fc) => fc.characterId === characterId);
 }
 
-export function calculateCollectionDiscount(fc: FullCollection): {
+export function calculateCollectionDiscount(
+  fc: FullCollection,
+  allPacks: Pack[] = packs
+): {
   total: number;
   price: number;
   discount: number;
 } {
   const packPrices = fc.packIds
-    .map((id) => getPackById(id))
+    .map((id) => allPacks.find((p) => p.id === id))
     .filter((p): p is Pack => Boolean(p))
     .reduce((sum, p) => sum + p.price, 0);
   const total = packPrices;
@@ -131,9 +134,12 @@ export function calculateCollectionDiscount(fc: FullCollection): {
   return { total, price, discount };
 }
 
-export function totalImagesInCollection(fc: FullCollection): number {
+export function totalImagesInCollection(
+  fc: FullCollection,
+  allPacks: Pack[] = packs
+): number {
   return fc.packIds
-    .map((id) => getPackById(id))
+    .map((id) => allPacks.find((p) => p.id === id))
     .filter((p): p is Pack => Boolean(p))
     .reduce((sum, p) => sum + p.imageCount, 0);
 }
@@ -158,6 +164,8 @@ export interface Artwork {
   aspect: 'portrait' | 'landscape' | 'square';
   packId?: string;
   isPreview?: boolean;
+  /** ISO-дата загрузки — для фильтра «Latest». */
+  createdAt?: string;
 }
 
 // Пусто до наполнения через админку. Превью паков будут приходить из

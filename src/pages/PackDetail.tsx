@@ -10,15 +10,8 @@ import {
 } from 'lucide-react';
 import { useRouter } from '@/router/Router';
 import { useLang } from '@/context/LanguageContext';
-import {
-  getPackById,
-  getCharacterById,
-  getPacksByCharacter,
-  getWorldById,
-  rarityStars,
-  rarityInfo,
-  type Rarity,
-} from '@/data/content';
+import { useCatalog } from '@/context/CatalogContext';
+import { rarityStars, rarityInfo, type Rarity } from '@/data/content';
 import SmartImage from '@/components/SmartImage';
 import PackCard from '@/components/PackCard';
 import PackPreviewGrid from '@/components/PackPreviewGrid';
@@ -32,7 +25,8 @@ export default function PackDetail({ packId }: PackDetailProps) {
   const { t } = useLang();
   // ?buy=1 — arrives from an artwork pin; open the checkout immediately.
   const [checkoutOpen, setCheckoutOpen] = useState(params.buy === '1');
-  const pack = getPackById(packId);
+  const { packs, characters, worlds } = useCatalog();
+  const pack = packs.find((p) => p.id === packId);
 
   if (!pack) {
     return (
@@ -46,9 +40,11 @@ export default function PackDetail({ packId }: PackDetailProps) {
     );
   }
 
-  const character = getCharacterById(pack.characterId);
-  const world = getWorldById(pack.worldId);
-  const worldName = world ? t.worlds[world.nameKey as keyof typeof t.worlds] : '';
+  const character = characters.find((c) => c.id === pack.characterId);
+  const world = worlds.find((w) => w.id === pack.worldId);
+  const worldName = world
+    ? ((t.worlds as Record<string, string>)[world.nameKey] ?? world.nameKey)
+    : '';
   const rInfo = rarityInfo[pack.rarity as Rarity];
   const rarityName = t.rarity[rInfo.nameKey];
   const rarityColor =
@@ -57,7 +53,9 @@ export default function PackDetail({ packId }: PackDetailProps) {
       : pack.rarity === 2
       ? 'text-yume-300'
       : 'text-blossom-300';
-  const relatedPacks = getPacksByCharacter(pack.characterId).filter((p) => p.id !== pack.id);
+  const relatedPacks = packs.filter(
+    (p) => p.characterId === pack.characterId && p.id !== pack.id
+  );
 
   return (
     <div className="relative z-10 px-4 sm:px-6 lg:px-8 pt-24 pb-12">

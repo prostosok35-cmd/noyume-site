@@ -2,15 +2,8 @@ import { useState } from 'react';
 import { ArrowLeft, Download, Check, Images, Loader2, Lock, Package } from 'lucide-react';
 import { useRouter } from '@/router/Router';
 import { useLang } from '@/context/LanguageContext';
-import {
-  getArtworkById,
-  getPackById,
-  getCharacterById,
-  getWorldById,
-  rarityStars,
-  rarityInfo,
-  type Rarity,
-} from '@/data/content';
+import { useCatalog } from '@/context/CatalogContext';
+import { rarityStars, rarityInfo, type Rarity } from '@/data/content';
 import { buildFilename, downloadImage } from '@/utils/download';
 import SmartImage from '@/components/SmartImage';
 
@@ -21,7 +14,8 @@ interface ArtworkDetailProps {
 export default function ArtworkDetail({ artworkId }: ArtworkDetailProps) {
   const { navigate } = useRouter();
   const { t } = useLang();
-  const artwork = getArtworkById(artworkId);
+  const { artworks, packs, characters, worlds } = useCatalog();
+  const artwork = artworks.find((a) => a.id === artworkId);
 
   // Bulk save of all free previews of the artwork's pack: running index + status.
   const [saving, setSaving] = useState<'idle' | 'running' | 'done'>('idle');
@@ -38,10 +32,12 @@ export default function ArtworkDetail({ artworkId }: ArtworkDetailProps) {
     );
   }
 
-  const pack = artwork.packId ? getPackById(artwork.packId) : undefined;
-  const character = pack ? getCharacterById(pack.characterId) : undefined;
-  const world = pack ? getWorldById(pack.worldId) : undefined;
-  const worldName = world ? t.worlds[world.nameKey as keyof typeof t.worlds] : '';
+  const pack = artwork.packId ? packs.find((p) => p.id === artwork.packId) : undefined;
+  const character = pack ? characters.find((c) => c.id === pack.characterId) : undefined;
+  const world = pack ? worlds.find((w) => w.id === pack.worldId) : undefined;
+  const worldName = world
+    ? ((t.worlds as Record<string, string>)[world.nameKey] ?? world.nameKey)
+    : '';
 
   const downloadAllFree = async () => {
     if (!pack || saving === 'running') return;
