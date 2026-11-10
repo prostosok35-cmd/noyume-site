@@ -7,18 +7,22 @@ NoYume — сайт аниме-контента (персонажи, миры, �
 ## До релиза осталось
 - Пополнить баланс Venice API — сейчас любой Venice-модель чата отвечает 402
   «Insufficient USD or Diem balance» (проверено 25.10.2026).
-- Создать проект Workers (Connect to Git) и подключить `shop.noyume.ru`
-  (домен куплен 10.11.2026, активация до суток; для Custom Domain нужен
-  перенос NS в Cloudflare), затем задать секрет
-  `ALLOWED_ORIGINS = https://shop.noyume.ru`.
-- Вписать в проект три `VITE_*` build-переменные и проверить сборку
-  (см. `docs/деплой.md`, разделы 2–3).
+- Задать секрет `ALLOWED_ORIGINS = https://shop.noyume.ru` в Supabase:
+  без него `ai-proxy` пускает любой браузерный Origin.
 - Портфолио на apex `noyume.ru` — отдельная задача после запуска сайта.
 - Серверный кошелёк Y вместо localStorage (сейчас квота ограничивает частоту,
   но не доказывает, что за прокси человек).
 - Починить старый линт-еррор в `supabase/functions/user-media-cleanup` (`_req`).
 
 ## Сделано
+- 10.11.2026 — сайт собирается как Worker со статикой и живёт на
+  `https://shop.noyume.ru`: домен привязан через `routes` в `wrangler.jsonc`
+  (у статичного Worker'а кнопка `+ Add Domain` в Dashboard не работает),
+  DNS-запись и сертификат создаёт сам `wrangler deploy`. `*.workers.dev`
+  после этого отдаёт 404. Build-переменные `VITE_SUPABASE_URL` и
+  `VITE_SUPABASE_PUBLISHABLE_KEY` лежат в Settings → Builds → Variables
+  and secrets; в опубликованном бандле настоящий project-ref, заглушки нет.
+  Публичное чтение из Supabase проверено (`worlds` → 200).
 - 10.11.2026 — куплен домен `noyume.ru` (SpaceWeb), активация до суток, сейчас
   отвечает парковкой (A → `77.222.40.65`). Схема: этот сайт — на поддомене
   `shop.noyume.ru`, apex `noyume.ru` — под портфолио отдельной задачей.
