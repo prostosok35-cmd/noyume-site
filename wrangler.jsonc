@@ -1,0 +1,14 @@
+{
+  // Cloudflare собирает этот проект как Worker со статическими ассетами:
+  // сборка Vite кладёт сайт в dist/, Wrangler отдаёт его как обычную статику.
+  // Имя должно совпадать с названием проекта в Workers & Pages.
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "noyume-site",
+  "compatibility_date": "2026-11-10",
+  "assets": {
+    "directory": "./dist",
+    // Роутинг в приложении хэшевый (/#/packs/...), поэтому любой неизвестный
+    // путь отдаём тем же index.html, а не 404.
+    "not_found_handling": "single-page-application"
+  }
+}

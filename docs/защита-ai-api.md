@@ -77,7 +77,7 @@ IP-лимит намеренно щедрый: за одним мобильны�
 3. (Рекомендуется) Заморозить домен — Supabase → Edge Functions → Secrets:
 
    ```
-   ALLOWED_ORIGINS = https://tvoy-domen.ru,https://www.tvoy-domen.ru
+   ALLOWED_ORIGINS = https://shop.noyume.ru
    ```
 
    Без секрета вызовы принимаются с любой страницы (но всё равно в пределах
