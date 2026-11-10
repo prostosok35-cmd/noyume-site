@@ -7,8 +7,6 @@ NoYume — сайт аниме-контента (персонажи, миры, �
 ## До релиза осталось
 - Пополнить баланс Venice API — сейчас любой Venice-модель чата отвечает 402
   «Insufficient USD or Diem balance» (проверено 25.10.2026).
-- Задать секрет `ALLOWED_ORIGINS = https://shop.noyume.ru` в Supabase:
-  без него `ai-proxy` пускает любой браузерный Origin.
 - Портфолио на apex `noyume.ru` — отдельная задача после запуска сайта.
 - Серверный кошелёк Y вместо localStorage (сейчас квота ограничивает частоту,
   но не доказывает, что за прокси человек).
@@ -23,6 +21,9 @@ NoYume — сайт аниме-контента (персонажи, миры, �
   `VITE_SUPABASE_PUBLISHABLE_KEY` лежат в Settings → Builds → Variables
   and secrets; в опубликованном бандле настоящий project-ref, заглушки нет.
   Публичное чтение из Supabase проверено (`worlds` → 200).
+- 10.11.2026 — задан секрет `ALLOWED_ORIGINS = https://shop.noyume.ru`:
+  чужой Origin и apex получают 403 от `ai-proxy`, свой домен и localhost
+  проходят (проверено живыми вызовами `kind=estimate`).
 - 10.11.2026 — куплен домен `noyume.ru` (SpaceWeb), активация до суток, сейчас
   отвечает парковкой (A → `77.222.40.65`). Схема: этот сайт — на поддомене
   `shop.noyume.ru`, apex `noyume.ru` — под портфолио отдельной задачей.
