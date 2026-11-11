@@ -103,9 +103,8 @@ export default function Navbar({ onOpenAppearance }: NavbarProps) {
 
           {/* Right actions */}
           <div className="flex items-center gap-1.5 sm:gap-2">
-            <div className="hidden sm:block">
-              <YumeBadge />
-            </div>
+            {/* Баланс виден и на телефоне: это вход в пополнение и покупку */}
+            <YumeBadge />
             <AdultModeToggle />
 
             {/* Настройки */}

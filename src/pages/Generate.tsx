@@ -278,7 +278,7 @@ export default function Generate() {
           </h1>
           <p className="text-graphite-400 mt-2">{t.gen.subtitle}</p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center justify-end gap-2 min-w-0">
           <span className="inline-flex items-center gap-2 rounded-xl border border-white/10 bg-graphite-900/60 px-3 py-2 text-xs text-graphite-300">
             <Wallet size={14} className="text-yume-400" />
             {t.gen.planLabel}: <strong className="text-white">{t.plans.items[plan].name}</strong>

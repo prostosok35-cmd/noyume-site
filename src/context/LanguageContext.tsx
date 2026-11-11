@@ -26,11 +26,16 @@ const dict = {
     yume: {
       balanceTitle: 'Yume tokens balance',
       panelTitle: 'Yume tokens',
-      packTitle: 'Weekly package',
+      packTitle: 'Daily reward',
       packHint:
-        'Once every 7 days you get Y. Chat messages open day by day through the week; the rest expires on Monday.',
-      packLine: (messages: number, y: number) => `+${y} Y and ${messages} chat messages`,
+        'Come back every day for a portion of Y — over 7 days the full weekly package adds up. Chat messages open day by day too; the rest expires on Monday.',
+      packLine: (y: number, messages: number) => `+${y} Y today · ${messages} chat messages a week`,
       packAuto: 'Messages open day by day on their own — nothing to claim.',
+      chatBuyTitle: 'Buy messages',
+      chatBuySub:
+        'Packs go to the reserve: they never expire and work both in the studio and in character chats.',
+      chatBought: (messages: number) => `+${messages} added to the reserve`,
+      chatBuyFailed: (need: number) => `Not enough tokens: ${need} Y short`,
       claimNow: (y: number) => `Claim +${y} Y`,
       claimBlocked: 'Cap reached — spend some Y',
       claimStalled: (cap: number) =>
@@ -178,10 +183,7 @@ const dict = {
       rewardAmount: (n: number) => `+${n} Y`,
       rewardWeekly: (messages: number) => `${messages} chat messages for the week, opened day by day`,
       rewardStalled: (cap: number) => `You are at the ${cap} Y cap — spend a little and claim later`,
-      rewardWait: (days: number) =>
-        days > 0
-          ? `Next package in ${days} day${days > 1 ? 's' : ''} — come back then`
-          : 'Package already claimed — come back in a week',
+      rewardWait: () => 'Come back tomorrow for the next portion',
       rewardClaimed: 'Reward claimed!',
       data: 'Data',
       dataSub: 'Feed, chats and balance live in this browser (localStorage)',
@@ -460,11 +462,16 @@ const dict = {
     yume: {
       balanceTitle: 'Баланс Yume-токенов',
       panelTitle: 'Yume-токены',
-      packTitle: 'Недельный пакет',
+      packTitle: 'Награда за заход',
       packHint:
-        'Раз в 7 дней — Y. Сообщения открываются по дням недели, остаток сгорает в понедельник.',
-      packLine: (messages: number, y: number) => `+${y} Y и ${messages} ${MSG_RU(messages)}`,
+        'Заходи каждый день за порцией Y — за 7 дней набегает весь недельный пакет. Сообщения тоже открываются по дням, остаток сгорает в понедельник.',
+      packLine: (y: number, messages: number) => `+${y} Y сегодня · ${messages} ${MSG_RU(messages)} в неделю`,
       packAuto: 'Сообщения открываются по дням сами — забирать их не нужно.',
+      chatBuyTitle: 'Докупить сообщения',
+      chatBuySub:
+        'Пакеты ложатся в запас: не сгорают и работают и в студии, и в чатах с персонажами.',
+      chatBought: (messages: number) => `+${messages} ${MSG_RU(messages)} в запасе`,
+      chatBuyFailed: (need: number) => `Не хватает токенов: ${need} Y`,
       claimNow: (y: number) => `Забрать +${y} Y`,
       claimBlocked: 'Потолок — потрать Y',
       claimStalled: (cap: number) =>
@@ -612,10 +619,7 @@ const dict = {
       rewardAmount: (n: number) => `+${n} Y`,
       rewardWeekly: (messages: number) => `${messages} ${MSG_RU(messages)} на неделю, открываются по дням`,
       rewardStalled: (cap: number) => `Потолок ${cap} Y — потрать немного и забери позже`,
-      rewardWait: (days: number) =>
-        days > 0
-          ? `Следующий пакет через ${days} дн. — приходи тогда`
-          : 'Пакет уже забран — приходи через неделю',
+      rewardWait: () => 'Заходи завтра за новой порцией',
       rewardClaimed: 'Награда получена!',
       data: 'Данные',
       dataSub: 'Лента, диалоги и баланс живут в этом браузере (localStorage)',

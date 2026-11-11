@@ -249,7 +249,7 @@ export function ConversationView(p: ConversationViewProps) {
               }}
               placeholder={t.chat.placeholder}
               disabled={!p.configured}
-              className="flex-1 rounded-xl bg-graphite-800/60 border border-white/10 px-4 py-3 text-sm text-white placeholder:text-graphite-500 focus:outline-none focus:border-yume-400/40 disabled:opacity-50"
+              className="flex-1 min-w-0 rounded-xl bg-graphite-800/60 border border-white/10 px-4 py-3 text-sm text-white placeholder:text-graphite-500 focus:outline-none focus:border-yume-400/40 disabled:opacity-50"
             />
             <button
               onClick={p.onSend}

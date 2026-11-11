@@ -265,6 +265,15 @@ export default function FreeChat() {
             : t.chat.costPerMessage(chatCost)}
         </span>
         <div className="ml-auto flex flex-wrap items-center gap-1.5">
+          {/* На телефоне список чатов скрыт, поэтому «новый чат» — здесь */}
+          <button
+            onClick={startNewChat}
+            className="sm:hidden p-1.5 rounded-lg border border-white/10 text-graphite-300 hover:text-white"
+            title={t.chat.newChat}
+            aria-label={t.chat.newChat}
+          >
+            <Plus size={14} />
+          </button>
           {modelsError && <span className="text-xs text-amber-300 mr-1">{modelsError}</span>}
           <ChatModelMenu
             models={visibleModels}
@@ -283,7 +292,7 @@ export default function FreeChat() {
 
       <div className="flex">
         {/* Сайдбар «Мои чаты» (как в ChatGPT) — всегда виден, чтобы «+» был доступен с пустым списком */}
-        <aside className="w-56 shrink-0 border-r border-white/10 bg-graphite-950/40 p-2 space-y-1 max-h-[26rem] overflow-y-auto">
+        <aside className="hidden sm:block w-56 shrink-0 border-r border-white/10 bg-graphite-950/40 p-2 space-y-1 max-h-[26rem] overflow-y-auto">
             <div className="flex items-center justify-between px-1 py-1">
               <span className="text-[10px] uppercase tracking-wider text-graphite-600 font-bold">
                 {t.chat.chatsList}
@@ -432,7 +441,7 @@ export default function FreeChat() {
               }}
               placeholder={t.chat.placeholder}
               disabled={!configured}
-              className="flex-1 rounded-xl bg-graphite-800/60 border border-white/10 px-4 py-2.5 text-sm text-white placeholder:text-graphite-500 focus:outline-none focus:border-yume-400/40 disabled:opacity-50"
+              className="flex-1 min-w-0 rounded-xl bg-graphite-800/60 border border-white/10 px-4 py-2.5 text-sm text-white placeholder:text-graphite-500 focus:outline-none focus:border-yume-400/40 disabled:opacity-50"
             />
             <button
               onClick={send}

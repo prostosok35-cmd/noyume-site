@@ -4,9 +4,11 @@ import { X, Coins } from 'lucide-react';
 import { useYume } from '@/context/YumeContext';
 import { useLang } from '@/context/LanguageContext';
 import {
+  CHAT_PACKS,
   PLANS,
   PLAN_ORDER,
   Y_PACKS,
+  chatPackPrice,
   packDiscountPercent,
   packPriceFor,
   planPrice,
@@ -25,14 +27,29 @@ interface YumePanelProps {
  * Рендерится через портал в body: компонент живёт внутри <header>, а у того
  * при скролле включается backdrop-blur — backdrop-filter создаёт containing
  * block для position:fixed, и панель обрезалась по высоте навбара.
- * Награда недельная: раз в 7 дней человек забирает пакет Y, а недельная квота
- * сообщений начисляется сама и сгорает в понедельник. Пополнение появится
- * позже (topupSoon).
+ * Награда ежедневная: каждый день человек забирает дневную долю недельного
+ * пакета Y (иначе пакет забирался один раз в неделю и не удерживал). Недельная
+ * квота сообщений начисляется сама, открывается по дням и сгорает в понедельник;
+ * здесь же — покупка пакетов сообщений в запас.
  */
 export default function YumePanel({ open, onClose }: YumePanelProps) {
-  const { balance, claim, claimBonus, history, plan, setPlan, chat } = useYume();
+  const { balance, claim, claimBonus, history, plan, setPlan, chat, buyChatMessages } =
+    useYume();
   const { t } = useLang();
   const [period, setPeriod] = useState<PlanPeriod>('month');
+  const [buyNote, setBuyNote] = useState<string | null>(null);
+  const [buyError, setBuyError] = useState<string | null>(null);
+
+  const buyMessages = (messages: number, cost: number) => {
+    const res = buyChatMessages(messages, cost);
+    if (!res.ok) {
+      setBuyNote(null);
+      setBuyError(t.yume.chatBuyFailed(res.need));
+      return;
+    }
+    setBuyError(null);
+    setBuyNote(t.yume.chatBought(messages));
+  };
 
   // Потолок заработанных Y по тарифам — это и есть стимул взять тариф выше.
   const capList = PLAN_ORDER.map((id) => PLANS[id].earnedYCap).join(' / ');
@@ -168,6 +185,33 @@ export default function YumePanel({ open, onClose }: YumePanelProps) {
             </div>
           </section>
 
+          {/* Покупка сообщений: пакеты ложатся в запас и не сгорают */}
+          <section>
+            <h3 className="text-sm font-semibold text-graphite-200 mb-1">
+              {t.yume.chatBuyTitle}
+            </h3>
+            <p className="text-xs text-graphite-500 mb-3">{t.yume.chatBuySub}</p>
+            <div className="grid grid-cols-2 gap-2">
+              {CHAT_PACKS.map((pack) => {
+                const cost = chatPackPrice(pack, plan);
+                const affordable = balance >= cost;
+                return (
+                  <button
+                    key={pack.id}
+                    onClick={() => buyMessages(pack.messages, cost)}
+                    disabled={!affordable}
+                    title={affordable ? undefined : t.chat.notEnough(cost - balance)}
+                    className="px-3 py-2.5 rounded-xl text-xs font-semibold border border-yume-400/30 bg-graphite-800/40 text-yume-100 hover:bg-yume-500/15 active:scale-95 transition-all disabled:opacity-40 disabled:cursor-not-allowed"
+                  >
+                    {t.chat.buyPack(pack.messages, cost)}
+                  </button>
+                );
+              })}
+            </div>
+            {buyNote && <p className="mt-2 text-[11px] text-emerald-300">{buyNote}</p>}
+            {buyError && <p className="mt-2 text-[11px] text-red-300">{buyError}</p>}
+          </section>
+
           {/* Недельный пакет: забирается раз в 7 дней */}
           <section>
             <h3 className="text-sm font-semibold text-graphite-200 mb-1">
@@ -177,7 +221,7 @@ export default function YumePanel({ open, onClose }: YumePanelProps) {
 
             <div className="rounded-xl border border-yume-400/25 bg-yume-500/10 p-4">
               <p className="text-sm font-semibold text-white">
-                {t.yume.packLine(claim.nextMessages, PLANS[plan].weeklyY)}
+                {t.yume.packLine(claim.dailyY, claim.nextMessages)}
               </p>
               <p className="text-[11px] text-graphite-400 mt-1">{t.yume.packAuto}</p>
 
@@ -192,7 +236,7 @@ export default function YumePanel({ open, onClose }: YumePanelProps) {
                   </button>
                 ) : (
                   <p className="w-full px-4 py-2.5 rounded-xl text-sm font-medium border border-white/10 text-graphite-400 text-center">
-                    {t.settings.rewardWait(claim.daysLeft)}
+                    {t.settings.rewardWait()}
                   </p>
                 )}
                 {claim.ready && claim.nextY === 0 && (

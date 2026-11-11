@@ -317,6 +317,32 @@ export function weeklyGrantFor(plan: PlanId, earnedY: number): number {
   return Math.min(p.weeklyY, room);
 }
 
+/**
+ * Сколько Y даёт один день недельного пакета (dayIndex: 0 — понедельник).
+ *
+ * Награда выдаётся ежедневно, а не раз в 7 дней: смысл пакета — повод заходить
+ * каждый день, а не один заход в неделю. Сумма за семь дней равна weeklyY:
+ * остаток от деления раздаётся по дням, поэтому 10 Y — это 1, 2, 1, 2, 1, 2, 1,
+ * а 20 Y — 3, 3, 3, 2, 3, 3, 3.
+ */
+export function dailyRewardY(plan: PlanId, dayIndex: number): number {
+  if (!Number.isFinite(dayIndex) || dayIndex < 0 || dayIndex > 6) return 0;
+  const total = PLANS[plan]?.weeklyY ?? 0;
+  const cumulative = (d: number) => Math.round((total * (d + 1)) / 7);
+  const before = dayIndex > 0 ? cumulative(dayIndex - 1) : 0;
+  return Math.max(0, cumulative(dayIndex) - before);
+}
+
+/**
+ * Дневная награда с учётом мягкого потолка заработанных Y: начисляем сколько
+ * влезает, остальное не сгорает — человек потратит Y и заберёт награду позже.
+ */
+export function dailyGrantFor(plan: PlanId, earnedY: number, dayIndex: number): number {
+  const p = PLANS[plan] ?? PLANS.free;
+  const room = Math.max(0, p.earnedYCap - Math.max(0, earnedY));
+  return Math.min(dailyRewardY(plan, dayIndex), room);
+}
+
 /** Сколько «сэкономлено» скидкой — для бейджа «до −N%» в интерфейсе. */
 export function discountPercent(plan: PlanId): number {
   return Math.round((PLANS[plan]?.discount ?? 0) * 100);

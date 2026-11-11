@@ -14,7 +14,7 @@ export default function YumeBadge() {
     <>
       <button
         onClick={() => setPanelOpen(true)}
-        className="relative flex items-center gap-1.5 rounded-lg border border-white/10 px-2.5 py-1.5 text-yume-200 text-xs font-semibold transition-all hover:border-white/25 hover:text-white active:scale-95"
+        className="relative flex items-center gap-1 sm:gap-1.5 rounded-lg border border-white/10 px-2 sm:px-2.5 py-1.5 text-yume-200 text-[11px] sm:text-xs font-semibold transition-all hover:border-white/25 hover:text-white active:scale-95"
         title={t.yume.balanceTitle}
         aria-label={t.yume.balanceTitle}
       >

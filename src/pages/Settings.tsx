@@ -177,7 +177,7 @@ export default function Settings() {
             <div className="flex items-center justify-between gap-3 flex-wrap">
               <div>
                 <p className="text-sm font-semibold text-white">
-                  {t.settings.reward} · {t.settings.rewardAmount(PLANS[plan].weeklyY)}
+                  {t.settings.reward} · {t.settings.rewardAmount(claim.dailyY)}
                 </p>
                 <p className="text-xs text-graphite-400 mt-0.5">
                   {t.settings.rewardWeekly(PLANS[plan].weeklyMessages)}
@@ -196,7 +196,7 @@ export default function Settings() {
                 </button>
               ) : (
                 <span className="px-4 py-2 rounded-xl text-sm font-medium border border-white/10 text-graphite-400">
-                  {t.settings.rewardWait(claim.daysLeft)}
+                  {t.settings.rewardWait()}
                 </span>
               )}
             </div>

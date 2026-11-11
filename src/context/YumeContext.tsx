@@ -6,11 +6,13 @@
  * награды стали короткими числами. Старый баланс пересчитывается один раз
  * (LS_BALANCE / 20), чтобы у пользователей не «сгорело» накопленное.
  *
- * Награда — НЕДЕЛЬНЫЙ пакет: раз в 7 дней человек забирает weeklyY тарифа
- * и получает недельную квоту чата (weeklyMessages). Сообщения не падают всей
- * суммой в понедельник, а открываются порциями по дням (см. weekAllowance):
- * в первый день доступна 1/7 квоты, к воскресенью — вся. Нерастраченное
- * копится до конца недели и сгорает в понедельник 00:00, Y копятся.
+ * Награда — НЕДЕЛЬНЫЙ пакет, но забирается он ПО ДНЯМ: каждый день человек
+ * получает дневную долю weeklyY (см. dailyRewardY) — это повод заходить
+ * каждый день, а не раз в неделю. Квота сообщений (weeklyMessages) тоже не
+ * падает всей суммой в понедельник, а открывается порциями по дням
+ * (см. weekAllowance): в первый день доступна 1/7 квоты, к воскресенью — вся.
+ * Нерастраченные сообщения копятся до конца недели и сгорают в понедельник
+ * 00:00, Y копятся.
  *
  * У Y два происхождения: заработанные (welcome + недельный пакет) и
  * купленные. Заработанные копятся до `earnedYCap` тарифа: выше — начисление
@@ -33,8 +35,9 @@ import {
   Y_MONEY,
   CHAT_MESSAGE_COST_Y,
   chatPriceFor,
+  dailyGrantFor,
+  dailyRewardY,
   priceFor,
-  weeklyGrantFor,
   type PlanId,
 } from '@/constants/economy';
 
@@ -46,8 +49,12 @@ const LS_SCALE = 'yume:scale'; // версия шкалы Y (миграция б
 const LS_PLAN = 'yume:plan'; // активный тариф
 const LS_CHAT = 'yume:chat-quota'; // { week, used, paid } — недельная квота чата
 
-/** Награду можно забирать раз в неделю. */
-export const CLAIM_INTERVAL_DAYS = 7;
+/**
+ * Награду забирают раз в день: сумма за неделю та же (weeklyY), но делится
+ * на дневные порции — так пакет работает как удержание, а не как одно
+ * нажатие в неделю.
+ */
+export const CLAIM_INTERVAL_DAYS = 1;
 
 /** Результат «купить сообщение»: либо бесплатно/списано, либо не хватает Y. */
 export type ChatSpendResult =
@@ -87,12 +94,14 @@ export interface ChatQuota {
 }
 
 export interface ClaimState {
-  /** Забор доступен прямо сейчас (окно заявки). */
+  /** Забор доступен прямо сейчас (сегодня ещё не забирали). */
   ready: boolean;
   /** Сколько дней осталось до возможности забрать (0 = готово). */
   daysLeft: number;
-  /** Сколько Y реально начислит следующий забор (с учётом потолка). */
+  /** Сколько Y даёт сегодняшняя порция (до потолка тарифа). */
   nextY: number;
+  /** Дневная порция без учёта потолка — для подписи «+N Y в день». */
+  dailyY: number;
   /** Сколько сообщений даёт неделя тарифа. */
   nextMessages: number;
   /** Потолок заработанных Y не даёт начислить весь пакет. */
@@ -379,7 +388,10 @@ export function YumeProvider({ children }: { children: ReactNode }) {
       const state = readChatState();
       const planNow = readPlan();
       const weekTotal = PLANS[planNow]?.weeklyMessages ?? 0;
-      const units = Math.max(1, Math.floor(baseY));
+      // Единица квоты — одно сообщение любой текстовой модели: и в студии,
+      // и в чате с персонажем. Дорогая модель отличается ценой сверх квоты,
+      // а не тем, что съедает две бесплатные реплики.
+      const units = 1;
       // Только открытая к сегодняшнему дню часть недельной квоты.
       const weekLeft = Math.max(0, weekAllowance(weekTotal) - state.used);
 
@@ -457,14 +469,17 @@ export function YumeProvider({ children }: { children: ReactNode }) {
 
   const claim = useMemo<ClaimState>(() => {
     void claimTick;
+    const today = new Date();
     const last = window.localStorage.getItem(LS_LAST_CLAIM);
     const elapsed = daysSince(last);
     const daysLeft = Math.max(0, CLAIM_INTERVAL_DAYS - elapsed);
     const p = PLANS[plan] ?? PLANS.free;
+    const dayIndex = (today.getDay() + 6) % 7; // 0 = понедельник
     return {
-      ready: daysLeft === 0,
+      ready: last !== dateKey(today) && daysLeft === 0,
       daysLeft,
-      nextY: weeklyGrantFor(plan, wallet.earned),
+      nextY: dailyGrantFor(plan, wallet.earned, dayIndex),
+      dailyY: dailyRewardY(plan, dayIndex),
       nextMessages: p.weeklyMessages,
       yStalled: wallet.earned >= p.earnedYCap,
     };
@@ -476,16 +491,17 @@ export function YumeProvider({ children }: { children: ReactNode }) {
     if (daysSince(window.localStorage.getItem(LS_LAST_CLAIM)) < CLAIM_INTERVAL_DAYS) return false;
 
     const activePlan = readPlan();
+    const dayIndex = (now.getDay() + 6) % 7; // 0 = понедельник
     // Потолок мягкий: начисляем сколько влезает, остальное ждёт. Уже
     // накопленное сверх потолка не срезается — человек за это платил.
-    const grant = weeklyGrantFor(activePlan, walletRef.current.earned);
-    // Потолок: если влезает ноль, окно не прожигаем — человек потратит
-    // Y и заберёт пакет позже на этой же неделе.
+    const grant = dailyGrantFor(activePlan, walletRef.current.earned, dayIndex);
+    // Потолок: если влезает ноль, день не прожигаем — человек потратит
+    // Y и заберёт порцию позже (в следующие дни она тоже доступна).
     if (grant <= 0) return false;
     window.localStorage.setItem(LS_LAST_CLAIM, dateKey(now));
     credit(grant, true);
     setHistory((h) => [
-      { amount: -grant, reason: 'недельный пакет', at: new Date().toISOString() },
+      { amount: -grant, reason: 'дневная награда', at: new Date().toISOString() },
       ...h,
     ]);
     setClaimTick((x) => x + 1);
