@@ -114,7 +114,9 @@ export default function YumePanel({ open, onClose }: YumePanelProps) {
                   </span>
                   <span className="text-[10px] text-graphite-500">{t.yume.weekEnds}</span>
                 </div>
-                <p className="text-[10px] text-graphite-500 mt-0.5">{t.yume.chatWeekHint}</p>
+                <p className="text-[10px] text-graphite-500 mt-0.5">
+                  {t.yume.chatWeekHint(chat.weekUnlocked, chat.weekTotal)}
+                </p>
               </div>
 
               <div>

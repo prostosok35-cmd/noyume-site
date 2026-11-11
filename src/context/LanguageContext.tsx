@@ -27,17 +27,19 @@ const dict = {
       balanceTitle: 'Yume tokens balance',
       panelTitle: 'Yume tokens',
       packTitle: 'Weekly package',
-      packHint: 'Once every 7 days you get Y. Chat messages are counted per week and the rest expires on Monday.',
+      packHint:
+        'Once every 7 days you get Y. Chat messages open day by day through the week; the rest expires on Monday.',
       packLine: (messages: number, y: number) => `+${y} Y and ${messages} chat messages`,
-      packAuto: 'Messages are already counted in this week\u2019s quota.',
+      packAuto: 'Messages open day by day on their own — nothing to claim.',
       claimNow: (y: number) => `Claim +${y} Y`,
       claimBlocked: 'Cap reached — spend some Y',
       claimStalled: (cap: number) =>
         `You are at the ${cap} Y cap — spend a little and claim later this week. Nothing is lost.`,
       chatTitle: 'Chat balance',
-      chatWeek: (left: number, total: number) => `This week: ${left} of ${total}`,
+      chatWeek: (left: number, total: number) => `Available now: ${left} of ${total} this week`,
       weekEnds: 'Mon 00:00',
-      chatWeekHint: 'The weekly quota is free; the rest expires on Monday.',
+      chatWeekHint: (unlocked: number, total: number) =>
+        `The weekly quota opens day by day — ${unlocked} of ${total} so far. Unused messages expire Monday.`,
       chatEarned: (earned: number, cap: number) => `Earned Y: ${earned} of ${cap}`,
       chatEarnedOver: (earned: number, cap: number) =>
         `Earned Y: ${earned} — above the ${cap} cap, the package waits`,
@@ -134,9 +136,10 @@ const dict = {
       locked: '18+ — enable adult mode in Settings',
       costPerMessage: (n: number) => `${n} Y / message`,
       freeSend: 'Free',
-      freeLeft: (left: number, total: number) => `${left} of ${total} messages free this week`,
+      freeLeft: (left: number, total: number) => `${left} of ${total} free messages left this week`,
       buyTitle: 'Messages ran out',
-      buySub: 'Top up the reserve — bought messages never expire',
+      buySub: 'The free portion is used up — bought messages never expire',
+      dripNext: (n: number) => `More opens before Monday: ${n} in total.`,
       buyPack: (messages: number, y: number) => `+${messages} messages · ${y} Y`,
       bought: (messages: number) => `+${messages} messages added`,
       thinking: '…typing',
@@ -173,7 +176,7 @@ const dict = {
       reward: 'Reward',
       rewardReady: 'Claim reward',
       rewardAmount: (n: number) => `+${n} Y`,
-      rewardWeekly: (messages: number) => `${messages} chat messages for the week`,
+      rewardWeekly: (messages: number) => `${messages} chat messages for the week, opened day by day`,
       rewardStalled: (cap: number) => `You are at the ${cap} Y cap — spend a little and claim later`,
       rewardWait: (days: number) =>
         days > 0
@@ -458,17 +461,19 @@ const dict = {
       balanceTitle: 'Баланс Yume-токенов',
       panelTitle: 'Yume-токены',
       packTitle: 'Недельный пакет',
-      packHint: 'Раз в 7 дней — Y, а сообщения считаются на неделю: остаток сгорает в понедельник.',
+      packHint:
+        'Раз в 7 дней — Y. Сообщения открываются по дням недели, остаток сгорает в понедельник.',
       packLine: (messages: number, y: number) => `+${y} Y и ${messages} ${MSG_RU(messages)}`,
-      packAuto: 'Сообщения уже учтены в квоте этой недели.',
+      packAuto: 'Сообщения открываются по дням сами — забирать их не нужно.',
       claimNow: (y: number) => `Забрать +${y} Y`,
       claimBlocked: 'Потолок — потрать Y',
       claimStalled: (cap: number) =>
         `Потолок ${cap} Y: потрать немного и забери пакет до конца недели. Ничего не теряется.`,
       chatTitle: 'Баланс чата',
-      chatWeek: (left: number, total: number) => `На этой неделе: ${left} из ${total}`,
+      chatWeek: (left: number, total: number) => `Доступно сейчас: ${left} из ${total} на неделе`,
       weekEnds: 'Пн 00:00',
-      chatWeekHint: 'Недельная квота бесплатна, остаток сгорает в понедельник.',
+      chatWeekHint: (unlocked: number, total: number) =>
+        `Квота открывается по дням: открыто ${unlocked} из ${total}. Нерастраченное сгорает в понедельник.`,
       chatEarned: (earned: number, cap: number) => `Заработано Y: ${earned} из ${cap}`,
       chatEarnedOver: (earned: number, cap: number) =>
         `Заработано Y: ${earned} — выше потолка ${cap}, пакет ждёт`,
@@ -565,9 +570,10 @@ const dict = {
       locked: '18+ — включи взрослый режим в Настройках',
       costPerMessage: (n: number) => `${n} Y / сообщение`,
       freeSend: 'Бесплатно',
-      freeLeft: (left: number, total: number) => `Бесплатных сообщений на неделю: ${left} из ${total}`,
+      freeLeft: (left: number, total: number) => `Бесплатных сообщений: ${left} из ${total} на неделе`,
       buyTitle: 'Сообщения кончились',
-      buySub: 'Купленные сообщения не сгорают — лежат в запасе, пока не потратишь',
+      buySub: 'Бесплатная порция кончилась — купленные сообщения не сгорают и работают сразу',
+      dripNext: (n: number) => `До понедельника откроется ещё ${n} — но можно докупить сейчас.`,
       buyPack: (messages: number, y: number) => `+${messages} ${MSG_RU(messages)} · ${y} Y`,
       bought: (messages: number) => `+${messages} ${MSG_RU(messages)} добавлено`,
       thinking: '…печатает',
@@ -604,7 +610,7 @@ const dict = {
       reward: 'Награда',
       rewardReady: 'Забрать награду',
       rewardAmount: (n: number) => `+${n} Y`,
-      rewardWeekly: (messages: number) => `${messages} ${MSG_RU(messages)} на неделю`,
+      rewardWeekly: (messages: number) => `${messages} ${MSG_RU(messages)} на неделю, открываются по дням`,
       rewardStalled: (cap: number) => `Потолок ${cap} Y — потрать немного и забери позже`,
       rewardWait: (days: number) =>
         days > 0

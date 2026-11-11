@@ -7,8 +7,10 @@
  * (LS_BALANCE / 20), чтобы у пользователей не «сгорело» накопленное.
  *
  * Награда — НЕДЕЛЬНЫЙ пакет: раз в 7 дней человек забирает weeklyY тарифа
- * и получает недельную квоту чата (weeklyMessages). Сообщения начисляются
- * автоматически на неделю и сгорают в понедельник 00:00, Y копятся.
+ * и получает недельную квоту чата (weeklyMessages). Сообщения не падают всей
+ * суммой в понедельник, а открываются порциями по дням (см. weekAllowance):
+ * в первый день доступна 1/7 квоты, к воскресенью — вся. Нерастраченное
+ * копится до конца недели и сгорает в понедельник 00:00, Y копятся.
  *
  * У Y два происхождения: заработанные (welcome + недельный пакет) и
  * купленные. Заработанные копятся до `earnedYCap` тарифа: выше — начисление
@@ -68,6 +70,8 @@ export interface ChatQuota {
   weekLeft: number;
   /** Недельная квота тарифа. */
   weekTotal: number;
+  /** Сколько из недельной квоты уже открыто по дням (остальное — в следующие дни). */
+  weekUnlocked: number;
   /** Купленные единицы (не сгорают и не имеют потолка). */
   paid: number;
   /** Цена сообщения сверх бесплатного (с учётом скидки тарифа). */
@@ -157,6 +161,21 @@ function dateKey(d: Date): string {
 function weekKey(d: Date): string {
   const sinceMonday = (d.getDay() + 6) % 7; // 0 = понедельник
   return dateKey(new Date(d.getFullYear(), d.getMonth(), d.getDate() - sinceMonday));
+}
+
+/**
+ * Сколько единиц недельной квоты открыто к этому моменту.
+ *
+ * Квота выдаётся не всей суммой сразу, а по дням: в понедельник доступна 1/7,
+ * к воскресенью — вся. Считаем накопительно (total * (день + 1) / 7), поэтому
+ * нерастраченное не пропадает, а ждёт в том же недельном кармане до
+ * понедельника. Округление раздаёт остаток: 30 сообщений — это 4, 9, 13, 17,
+ * 21, 26, 30 к концу недели.
+ */
+export function weekAllowance(total: number, at: Date = new Date()): number {
+  if (!Number.isFinite(total) || total <= 0) return 0;
+  const sinceMonday = (at.getDay() + 6) % 7; // 0 = понедельник
+  return Math.min(total, Math.round((total * (sinceMonday + 1)) / 7));
 }
 
 /** Сколько полных дней прошло между сохранённой датой и сегодня. */
@@ -330,13 +349,15 @@ export function YumeProvider({ children }: { children: ReactNode }) {
    */
   const chat = useMemo<ChatQuota>(() => {
     const weekTotal = PLANS[plan]?.weeklyMessages ?? 0;
-    const weekLeft = Math.max(0, weekTotal - chatState.used);
+    const weekUnlocked = weekAllowance(weekTotal);
+    const weekLeft = Math.max(0, weekUnlocked - chatState.used);
     const earnedYCap = PLANS[plan]?.earnedYCap ?? 0;
     return {
       freeLeft: weekLeft + chatState.paid,
       freeTotal: weekTotal + chatState.paid,
       weekLeft,
       weekTotal,
+      weekUnlocked,
       paid: chatState.paid,
       costY: chatPriceFor(plan),
       earnedY: wallet.earned,
@@ -359,7 +380,8 @@ export function YumeProvider({ children }: { children: ReactNode }) {
       const planNow = readPlan();
       const weekTotal = PLANS[planNow]?.weeklyMessages ?? 0;
       const units = Math.max(1, Math.floor(baseY));
-      const weekLeft = Math.max(0, weekTotal - state.used);
+      // Только открытая к сегодняшнему дню часть недельной квоты.
+      const weekLeft = Math.max(0, weekAllowance(weekTotal) - state.used);
 
       if (weekLeft + state.paid >= units) {
         const fromWeek = Math.min(units, weekLeft);

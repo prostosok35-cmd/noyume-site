@@ -9,7 +9,10 @@ import { CHAT_PACKS, chatPackPrice } from '@/constants/economy';
  *
  * Раньше единственным способом продолжить диалог было «1 Y за сообщение»,
  * и это не было видно: человек упирался в лимит и не понимал, что делать.
- * Пакет даёт единицы на остаток дня со скидкой к поштучной цене.
+ * Пакет даёт единицы в запас со скидкой к поштучной цене, и они не сгорают.
+ *
+ * Недельная квота открывается по дням, поэтому бар всплывает уже в середине
+ * дня, когда дневная порция потрачена, — это и есть точка, где нужен пакет.
  */
 export default function ChatTopUp({ className = '' }: { className?: string }) {
   const { plan, chat, balance, buyChatMessages } = useYume();
@@ -52,6 +55,11 @@ export default function ChatTopUp({ className = '' }: { className?: string }) {
           );
         })}
       </div>
+      {chat.weekUnlocked < chat.weekTotal && (
+        <p className="mt-1 text-[11px] text-graphite-500">
+          {t.chat.dripNext(chat.weekTotal - chat.weekUnlocked)}
+        </p>
+      )}
       {note && <p className="mt-1 text-[11px] text-emerald-300">{note}</p>}
       {error && <p className="mt-1 text-[11px] text-red-300">{error}</p>}
     </div>
