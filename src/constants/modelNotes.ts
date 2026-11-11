@@ -11,7 +11,137 @@ export interface ModelNote {
 }
 
 export const MODEL_NOTES: Record<string, ModelNote> = {
-  // ── Чат ────────────────────────────────────────────────────────────────
+  // ── Ofox: чат ─────────────────────────────────────────────────────────
+  'openai/gpt-6-luna': {
+    ru: 'Быстрый и очень дешёвый универсал: хорошо держит персонажа',
+    en: 'Fast, very cheap all-rounder that stays in character',
+  },
+  'anthropic/claude-haiku-5.5': {
+    ru: 'Живая речь и аккуратные эмоции, миллион токенов контекста',
+    en: 'Natural voice and careful emotion, 1M context',
+  },
+  'qwen/qwen3.8-flash': {
+    ru: 'Самый дешёвый в каталоге, годится для быстрых реплик',
+    en: 'Cheapest in the catalog, fine for quick replies',
+  },
+  'z-ai/glm-5.3-flash': {
+    ru: 'Ровный RP-стиль и хороший русский за копейки',
+    en: 'Steady RP style and good Russian for pennies',
+  },
+  'volcengine/doubao-seed-character': {
+    ru: 'Заточен под персонажей: характер, интонации, импровизация',
+    en: 'Built for characters: personality, tone, improvisation',
+  },
+  'deepseek/deepseek-v4.1-flash': {
+    ru: 'Умнее базовых, любит рассуждать — одна реплика = 2 единицы',
+    en: 'Smarter than the basics, likes to reason — one reply = 2 units',
+  },
+  'minimax/minimax-m3': {
+    ru: 'Флагман для сложных сцен и длинной памяти — 3 единицы за реплику',
+    en: 'Flagship for complex scenes and long memory — 3 units per reply',
+  },
+
+  // ── Ofox: картинки и видео ────────────────────────────────────────────
+  'openai/gpt-image-2': {
+    ru: 'Понимает длинный промпт и рисует текст на картинке',
+    en: 'Follows long prompts and renders text in images',
+  },
+  'openai/gpt-image-2.5-flare': {
+    ru: 'Художественный стиль: свет, цвет и «вкус» кадра',
+    en: 'Artistic look: light, colour and overall taste',
+  },
+  'google/gemini-nano-banana-2.1': {
+    ru: 'Лучше всех держит аниме-стиль и надписи',
+    en: 'Best at anime style and lettering',
+  },
+  'qwen/qwen-image-3.0': {
+    ru: 'Аниме за 3 цента: аккуратная линия и фон',
+    en: 'Anime for 3 cents: clean linework and background',
+  },
+  'qwen/qwen-image-3.0-pro': {
+    ru: 'Больше деталей и лучше композиция, чем у обычной 3.0',
+    en: 'More detail and better composition than the base 3.0',
+  },
+  'alibaba/wan-3.0': {
+    ru: 'Текст в видео со звуком, 3–15 секунд, 1080p',
+    en: 'Text-to-video with audio, 3–15 seconds, 1080p',
+  },
+  'alibaba/wan-3.0-prime': {
+    ru: 'Старшая Wan: стабильнее движение и лица',
+    en: 'Bigger Wan: steadier motion and faces',
+  },
+  'bytedance/seedance-2.0-fast': {
+    ru: 'Быстрые черновики видео со звуком',
+    en: 'Fast video drafts with audio',
+  },
+  'bytedance/seedance-2.5': {
+    ru: 'Киношная картинка и синхронный звук — самое дорогое видео',
+    en: 'Cinematic look and synced audio — the priciest video',
+  },
+
+  // ── Problembo: 18+ картинки и видео ───────────────────────────────────
+  'waifu-studio-2.6': {
+    ru: 'Главная вайфу-модель: аниме, 18+, до 12 вариантов за раз',
+    en: 'Main waifu model: anime, 18+, up to 12 variants',
+  },
+  'xl-anime-9': {
+    ru: 'Anime XL: чистые линии и предсказуемая композиция',
+    en: 'Anime XL: clean lines and predictable composition',
+  },
+  'animake-v1.1': {
+    ru: 'Дешёвый аниме-черновик, 1K или 2K',
+    en: 'Cheap anime draft, 1K or 2K',
+  },
+  'animake-v1.2': {
+    ru: 'Точнее в деталях и позе, чем 1.1',
+    en: 'More precise detail and pose than 1.1',
+  },
+  'animake-v1.3': {
+    ru: 'С seed и двумя режимами качества',
+    en: 'Supports seed and two quality modes',
+  },
+  'velvet-render-v5-anime': {
+    ru: 'Мягкий свет и «дорогая» аниме-подача',
+    en: 'Soft light and a premium anime look',
+  },
+  'image-gpt-v3-generate': {
+    ru: 'Без цензуры: 18+ без обходов и эвфемизмов',
+    en: 'Uncensored: 18+ without workarounds',
+  },
+  'ps-v5': {
+    ru: 'Фотореализм, есть стиль nude-plus для 18+',
+    en: 'Photorealism, with a nude-plus style for 18+',
+  },
+  'Manga Master v4': {
+    ru: 'Манга-панели и комиксный штрих',
+    en: 'Manga panels and comic linework',
+  },
+  'nano-banana-2-generate': {
+    ru: 'Nano Banana на стороне Problembo, до 4K',
+    en: 'Nano Banana via Problembo, up to 4K',
+  },
+  'wildclips_v4.6': {
+    ru: '18+ видео из текста, 5 секунд',
+    en: '18+ text-to-video, 5 seconds',
+  },
+  'framy_nsfw_v1.7': {
+    ru: '18+ видео: живая камера и движение',
+    en: '18+ video: lively camera and motion',
+  },
+  'framy_nsfw_v1.8': {
+    ru: 'Новее и стабильнее 1.7, только платный баланс',
+    en: 'Newer and steadier than 1.7, paid balance only',
+  },
+  'grok-imagine-video-1.5': {
+    ru: 'SFW-видео из текста, быстро и без 18+',
+    en: 'SFW text-to-video, fast',
+  },
+  'suno-5.5': {
+    ru: 'Трек со словами или инструментал по описанию',
+    en: 'A song with vocals or an instrumental from a prompt',
+  },
+
+  // ── Старые провайдеры (модели выключены каталогом) ─────────────────────
   'venice-uncensored-1-2': {
     ru: 'Рабочая лошадка для RP без фильтров: быстро и дёшево',
     en: 'Workhorse for unfiltered RP: fast and cheap',

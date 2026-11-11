@@ -221,7 +221,8 @@ export default function Game() {
       setToast(`Нужно ${boost.costY} Y — пополни баланс`);
       return;
     }
-    if (!spend(boost.costY, `игра: бустер ×${boost.multiplier}`)) return;
+    const spendId = await spend(boost.costY, `игра: бустер ×${boost.multiplier}`);
+    if (spendId === null) return;
 
     setBusyBoost(boost.level);
     try {
@@ -230,7 +231,7 @@ export default function Game() {
       setMultiplier(out.multiplier);
       setToast(`Бустер активен: ×${out.multiplier}`);
     } catch {
-      refund(boost.costY, 'игра: бустер не активирован');
+      void refund(spendId, 'игра: бустер не активирован');
       setToast('Бустер не активировался — Y вернули');
     } finally {
       setBusyBoost(null);

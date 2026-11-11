@@ -5,8 +5,8 @@ import { useYume } from '@/context/YumeContext';
 import { useAdultMode } from '@/context/AdultModeContext';
 import { MAX_MESSAGES_PER_CHAT } from '@/services/chatEngine';
 import { fetchChatModels, priceForModel, type StudioModel } from '@/services/aiModels';
-import { modelCostFor } from '@/constants/modelCosts';
 import {
+  ChatPaymentError,
   chatCompletion,
   createCharacterConversation,
   deleteConversation,
@@ -56,7 +56,7 @@ const FILTERS: { id: Filter; key: 'filterAll' | 'filterSfw' | 'filterAdult' }[] 
  */
 export default function Chat() {
   const { t } = useLang();
-  const { balance, plan, chat, spendChat, refundChat } = useYume();
+  const { balance, plan, chat, refresh } = useYume();
   const { adult } = useAdultMode();
 
   const configured = isAiConfigured();
@@ -233,16 +233,10 @@ export default function Chat() {
     // send() доступен только из диалога с персонажем
     const character = view.kind === 'conversation' ? view.character : null;
     if (!character) return;
-    // Защита от двойного списания: пока thinkingRef — не списываем второй раз
+    // Защита от двойного списания: пока thinkingRef — не отправляем второй раз.
+    // Квоту/Y списывает сам ai-proxy перед вызовом провайдера.
     if (thinkingRef.current) return;
-    // Дневной бесплатный лимит тарифа, затем Y за сообщение сверх него
-    // (по цене выбранной модели — она же видна в меню).
     const chatModel = models.find((x) => x.id === modelId);
-    const paid = spendChat(chatModel?.price_y, chatModel ? modelCostFor(chatModel)?.usd ?? null : null);
-    if (!paid.ok) {
-      setError(t.chat.notEnough(paid.need));
-      return;
-    }
 
     const userMsg = msg('user', text);
     setDraft('');
@@ -252,7 +246,8 @@ export default function Chat() {
     thinkingRef.current = true;
 
     /** Один авто-ретрай транзиентных сбоев (AnyChars: «приложение само
-     * пробует ещё раз»). Токен списан один раз — повтор бесплатен. */
+     * пробует ещё раз»). Неудачная попытка уже возвращена прокси, повтор —
+     * это отдельное списание. */
     // Прокси ищет модель по api_id провайдера, а не по UUID строки в ai_models:
     // с UUID он отвечал 403 «Model is not allowed» и чат не работал вовсе.
     const ask = () =>
@@ -274,13 +269,18 @@ export default function Chat() {
       }
       persist([...messages, userMsg, msg('assistant', answer)]);
     } catch (e) {
-      refundChat(paid);
       // Неотправленное сообщение возвращается в поле (AnyChars, часть 3):
       // пользовательский текст не теряется, можно сразу доправить и послать заново.
       setDraft(text);
       saveDraft(convKey, text);
-      setError(providerErrorMessage(e, t.chat.unknownError));
+      setError(
+        e instanceof ChatPaymentError
+          ? t.chat.notEnough(e.need)
+          : providerErrorMessage(e, t.chat.unknownError),
+      );
     } finally {
+      // Прокси уже списал/вернул квоту — подтягиваем новый кошелёк.
+      void refresh();
       setThinking(false);
       thinkingRef.current = false;
     }

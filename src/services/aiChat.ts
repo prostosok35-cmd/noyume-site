@@ -47,6 +47,26 @@ export function proxyUrl(): string | null {
   return `${SUPABASE_URL.replace(/\/+$/, '')}/functions/v1/ai-proxy`;
 }
 
+/**
+ * ai-proxy сам списывает сообщение и присылает свежий снимок кошелька в том
+ * же ответе. Событие обновляет шапку/панель Y без лишнего GET wallet-api.
+ */
+function publishWallet(wallet: unknown): void {
+  if (!wallet || typeof wallet !== 'object' || typeof window === 'undefined') return;
+  window.dispatchEvent(new CustomEvent('yume:wallet', { detail: wallet }));
+}
+
+/** Платёж не прошёл: квота и пакет кончились, а Y не хватает. */
+export class ChatPaymentError extends Error {
+  readonly need: number;
+
+  constructor(message: string, need: number) {
+    super(message);
+    this.name = 'ChatPaymentError';
+    this.need = need;
+  }
+}
+
 /** AI считается подключённым, если конфиг Supabase есть (прокси сам скажет 503). */
 export function isAiConfigured(): boolean {
   return Boolean(proxyUrl() && SUPABASE_ANON_KEY);
@@ -135,7 +155,15 @@ export interface ChatTurnMessage {
  */
 export async function chatCompletion(
   messages: ChatTurnMessage[],
-  opts: { modelId: string; characterId?: string; systemId?: string; maxTokens?: number; temperature?: number },
+  opts: {
+    modelId: string;
+    characterId?: string;
+    systemId?: string;
+    maxTokens?: number;
+    temperature?: number;
+    /** Пароль админки: служебные вызовы не должны тратить кошелёк устройства. */
+    adminPassword?: string;
+  },
 ): Promise<string> {
   const url = proxyUrl();
   if (!url) throw new Error('AI ещё не подключён — нужен Supabase-проект.');
@@ -144,7 +172,9 @@ export async function chatCompletion(
   try {
     res = await fetch(url, {
       method: 'POST',
-      headers: headers(),
+      headers: opts.adminPassword
+        ? { ...headers(), Authorization: `Bearer ${opts.adminPassword}` }
+        : headers(),
       body: JSON.stringify({
         modelId: opts.modelId,
         messages,
@@ -158,13 +188,28 @@ export async function chatCompletion(
     throw new Error('Прокси недоступен: сеть или CORS.');
   }
 
+  const data = (await res.json().catch(() => null)) as {
+    content?: string;
+    error?: string;
+    code?: string;
+    need?: number;
+    wallet?: unknown;
+  } | null;
+
   if (!res.ok) {
-    const data = (await res.json().catch(() => null)) as { error?: string } | null;
+    // Даже при ошибке прокси мог прислать снимок после возврата квоты.
+    if (data?.wallet) publishWallet(data.wallet);
+    if (res.status === 402 || data?.code === 'insufficient_funds') {
+      throw new ChatPaymentError(
+        data?.error || 'Не хватает Y для этой модели.',
+        Number(data?.need) || 0,
+      );
+    }
     throw new Error(data?.error || `Прокси вернул ${res.status}`);
   }
 
-  const data = (await res.json()) as { content?: string };
-  if (!data.content) throw new Error('Пустой ответ от модели.');
+  if (data?.wallet) publishWallet(data.wallet);
+  if (!data?.content) throw new Error('Пустой ответ от модели.');
   return data.content.trim();
 }
 
@@ -478,6 +523,8 @@ export function saveConversation(convKey: string, chat: StoredChat, maxConversat
 
 export interface AiSettings {
   configured: boolean;
+  /** Статус серверных ключей по провайдерам (значения ключей не приходят). */
+  providers: { ofox: boolean; problembo: boolean };
   systemPrompt: string;
   allowedModels: string[];
 }
@@ -492,11 +539,16 @@ export async function fetchAiSettings(adminPassword: string): Promise<AiSettings
   if (!res.ok) throw new Error(`ai-proxy status вернул ${res.status}`);
   const data = (await res.json()) as {
     configured?: boolean;
+    providers?: { ofox?: boolean; problembo?: boolean };
     systemPrompt?: string;
     allowedModels?: unknown;
   };
   return {
     configured: Boolean(data.configured),
+    providers: {
+      ofox: Boolean(data.providers?.ofox),
+      problembo: Boolean(data.providers?.problembo),
+    },
     systemPrompt: typeof data.systemPrompt === 'string' ? data.systemPrompt : '',
     allowedModels: Array.isArray(data.allowedModels)
       ? data.allowedModels.filter((m): m is string => typeof m === 'string')

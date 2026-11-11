@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Sparkles, Wand2, AlertCircle, CheckCheck } from 'lucide-react';
-import { adminApi, type WorldRow } from '@/utils/admin';
+import { adminApi, getAdminPassword, type WorldRow } from '@/utils/admin';
 import { chatCompletion, fetchAllowedModels } from '@/services/aiChat';
 
 /**
@@ -91,6 +91,8 @@ export default function AiAssistantSection({ worlds, onApplied }: AiAssistantSec
         systemId: 'catalog-planner',
         temperature: 0.2,
         maxTokens: 1200,
+        // Админский вызов: ai-proxy не списывает за него кошелёк устройства.
+        adminPassword: getAdminPassword() ?? undefined,
       });
       setRawReply(reply);
       const parsed = extractJson(reply);

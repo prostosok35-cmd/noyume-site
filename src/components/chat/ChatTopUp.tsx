@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Plus } from 'lucide-react';
 import { useYume } from '@/context/YumeContext';
 import { useLang } from '@/context/LanguageContext';
-import { CHAT_PACKS, chatPackPrice } from '@/constants/economy';
+import { CHAT_PACKS, chatPackPrice, type ChatPack } from '@/constants/economy';
 
 /**
  * Покупка сообщений, когда дневная квота кончилась.
@@ -22,15 +22,16 @@ export default function ChatTopUp({ className = '' }: { className?: string }) {
 
   if (chat.freeLeft > 0) return null;
 
-  const buy = (messages: number, cost: number) => {
-    const res = buyChatMessages(messages, cost);
+  const buy = async (pack: ChatPack) => {
+    // Цену и размер пакета сервер знает по id — не доверяем клиенту.
+    const res = await buyChatMessages(pack.id);
     if (!res.ok) {
       setNote(null);
-      setError(t.chat.notEnough(res.need));
+      setError(res.error === 'network' ? t.chat.unknownError : t.chat.notEnough(res.need));
       return;
     }
     setError(null);
-    setNote(t.chat.bought(messages));
+    setNote(t.chat.bought(pack.messages));
   };
 
   return (
@@ -44,7 +45,7 @@ export default function ChatTopUp({ className = '' }: { className?: string }) {
           return (
             <button
               key={pack.id}
-              onClick={() => buy(pack.messages, cost)}
+              onClick={() => void buy(pack)}
               disabled={!affordable}
               title={affordable ? undefined : t.chat.notEnough(cost - balance)}
               className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border border-yume-400/40 text-yume-100 hover:bg-yume-500/20 active:scale-95 transition-all disabled:opacity-40 disabled:cursor-not-allowed"

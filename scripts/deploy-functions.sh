@@ -21,4 +21,14 @@ npx supabase functions deploy ai-proxy \
   --project-ref "$PROJECT_REF" \
   --use-api --no-verify-jwt
 
-echo "==> Готово. Секреты задаются отдельно: npx supabase secrets set ..."
+echo "==> Deploy ai-health"
+npx supabase functions deploy ai-health \
+  --project-ref "$PROJECT_REF" \
+  --use-api --no-verify-jwt
+
+echo "==> Deploy wallet-api"
+npx supabase functions deploy wallet-api \
+  --project-ref "$PROJECT_REF" \
+  --use-api --no-verify-jwt
+
+echo "==> Готово. Секреты: OFOX_API_KEY, PROBLEMBO_API_TOKEN, ALLOWED_ORIGINS, ADMIN_PASSWORD."

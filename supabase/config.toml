@@ -16,3 +16,6 @@ verify_jwt = false
 
 [functions.ai-health]
 verify_jwt = false
+
+[functions.wallet-api]
+verify_jwt = false

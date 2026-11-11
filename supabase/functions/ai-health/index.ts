@@ -63,6 +63,18 @@ function resolveProvider(provider: string | null): { apiKey: string; baseUrl: st
         ? { apiKey: veniceKey, baseUrl: "https://api.venice.ai/api/v1" }
         : null;
     }
+    // Ofox — OpenAI-совместимый шлюз со своим ключом.
+    if (provider === "ofox") {
+      const ofoxKey = Deno.env.get("OFOX_API_KEY");
+      return ofoxKey ? { apiKey: ofoxKey, baseUrl: "https://api.ofox.ai/v1" } : null;
+    }
+    // Problembo — только картинки, ключ pbo_pat_ из PROBLEMBO_API_TOKEN.
+    if (provider === "problembo") {
+      const pboKey = Deno.env.get("PROBLEMBO_API_TOKEN");
+      return pboKey
+        ? { apiKey: pboKey, baseUrl: "https://problembo.com/apis/v1/client" }
+        : null;
+    }
     return defaultKey
       ? {
           apiKey: defaultKey,
@@ -84,6 +96,54 @@ async function probeModel(
 ): Promise<{ ok: boolean; error: string | null }> {
   const base = baseUrl.replace(/\/+$/, "");
   const headers = { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` };
+
+  // Ofox: каталог /models публичный и бесплатный, у моделей префикс
+  // провайдера (openai/gpt-6-luna) — сверяем точный id.
+  if (/api\.ofox\.ai/.test(base)) {
+    try {
+      const res = await fetch(`${base}/models`, {
+        headers: { Authorization: `Bearer ${apiKey}` },
+        signal: AbortSignal.timeout(15_000),
+      });
+      if (!res.ok) return { ok: false, error: `provider ${res.status}` };
+      const body = (await res.json().catch(() => null)) as { data?: Array<{ id?: string }> } | null;
+      const ids = (body?.data ?? []).map((m) => m.id);
+      return ids.includes(apiId)
+        ? { ok: true, error: null }
+        : { ok: false, error: "модели нет в каталоге Ofox" };
+    } catch (e) {
+      return { ok: false, error: e instanceof Error ? e.message : "network error" };
+    }
+  }
+
+  // Problembo: генерационные эндпоинты платные, поэтому health — наличие
+  // модели в ПУБЛИЧНОМ каталоге своего вида. У музыки каталога нет, для неё
+  // проверяем, что контракт music-generation вообще опубликован.
+  if (/problembo\.com/.test(base)) {
+    try {
+      if (kind === "music" || kind === "sfx" || kind === "tts") {
+        const res = await fetch(
+          "https://problembo.com/apis/v1/client/api-contracts/music-generation",
+          { signal: AbortSignal.timeout(15_000) },
+        );
+        return res.ok
+          ? { ok: true, error: null }
+          : { ok: false, error: `provider ${res.status}` };
+      }
+      const catalog = kind === "video" ? "video-gen" : "image-gen";
+      const res = await fetch(`https://problembo.com/api/v1/${catalog}/catalog?locale=ru`, {
+        signal: AbortSignal.timeout(15_000),
+      });
+      if (!res.ok) return { ok: false, error: `provider ${res.status}` };
+      const body = (await res.json().catch(() => null)) as { models?: Array<{ id?: string }> } | null;
+      const ids = (body?.models ?? []).map((m) => m.id);
+      return ids.includes(apiId)
+        ? { ok: true, error: null }
+        : { ok: false, error: `модели нет в каталоге Problembo (${catalog})` };
+    } catch (e) {
+      return { ok: false, error: e instanceof Error ? e.message : "network error" };
+    }
+  }
 
   // Venice: проверяем наличие модели в каталоге (/models?type=all) — это
   // бесплатно и работает для ВСЕХ видов (текст/картинки/видео/музыка/TTS).

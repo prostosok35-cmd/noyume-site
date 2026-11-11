@@ -9,8 +9,8 @@ import RecordModal, { ConfirmDelete, StatusBadge, LoadingSpinner, ErrorDisplay, 
 /**
  * AI Models — студийный каталог (текст/картинки/видео/аудио), управляется
  * отсюда целиком: добавить модель = одна строка в админке, код не трогаем.
- * Ключи провайдеров идут в Secrets edge-function (AI_API_KEY/AI_BASE_URL),
- * НЕ сюда.
+ * Ключи провайдеров идут в Secrets edge-function (OFOX_API_KEY /
+ * PROBLEMBO_API_TOKEN), НЕ сюда.
  */
 
 const KIND_OPTIONS = [
@@ -25,9 +25,9 @@ const KIND_OPTIONS = [
 
 const fields = [
   { key: 'kind', label: 'Type (kind)', type: 'select' as const, options: KIND_OPTIONS },
-  { key: 'provider', label: 'Provider', type: 'text' as const, placeholder: 'vibecode' },
-  { key: 'api_id', label: 'API model id (его видит провайдер)', type: 'text' as const, placeholder: 'grok-4-7' },
-  { key: 'display_label', label: 'Display name (что видит пользователь)', type: 'text' as const, placeholder: 'Grok 4.7' },
+  { key: 'provider', label: 'Provider', type: 'text' as const, placeholder: 'ofox' },
+  { key: 'api_id', label: 'API model id (его видит провайдер)', type: 'text' as const, placeholder: 'openai/gpt-6-luna' },
+  { key: 'display_label', label: 'Display name (что видит пользователь)', type: 'text' as const, placeholder: 'GPT-6 Luna' },
   {
     key: 'rating',
     label: 'Rating',
@@ -363,7 +363,7 @@ export default function AiModelsSection() {
                   tier: editing.tier ?? '',
                   tags: editing.tags.join(', '),
                 }
-              : { kind: 'chat', provider: 'vibecode', rating: 'sfw', price_unit: 'image', price_y: 1, active: true }
+              : { kind: 'chat', provider: 'ofox', rating: 'sfw', price_unit: 'message', price_y: 1, active: true }
           }
           onSave={handleSave}
           onClose={() => setShowModal(false)}

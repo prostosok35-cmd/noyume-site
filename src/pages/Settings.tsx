@@ -185,8 +185,8 @@ export default function Settings() {
               </div>
               {claim.ready ? (
                 <button
-                  onClick={() => {
-                    if (claimBonus()) done(t.settings.rewardClaimed);
+                  onClick={async () => {
+                    if (await claimBonus()) done(t.settings.rewardClaimed);
                   }}
                   disabled={claim.nextY === 0}
                   title={claim.nextY === 0 ? t.settings.rewardStalled(chat.earnedYCap) : undefined}

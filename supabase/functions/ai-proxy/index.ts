@@ -32,7 +32,8 @@ type Db = SupabaseClient;
  *                      браузерной страницы (в пределах суточных квот);
  *                      задан — только с этих доменов.
  *
- * Мультипровайдеры: секрет AI_PROVIDERS_JSON — карта дополнительных
+ * Мультипровайдеры: Ofox (OFOX_API_KEY), Problembo (PROBLEMBO_API_TOKEN),
+ * Venice (VENICE_API_KEY) — свои ветки в resolveProvider; AI_PROVIDERS_JSON — карта дополнительных
  * провайдеров, ключи каждого лежат в ОТДЕЛЬНОМ секрете (в карте только
  * ИМЯ секрета, ни самих ключей!). Формат:
  *   { "имя": { "base_url": "https://api.x.com/v1", "key_env": "AI_KEY_X" } }
@@ -68,9 +69,14 @@ function errorResponse(message: string, status = 400): Response {
  *  2) x-device-key + суточные квоты в БД (таблица ai_usage): сколько бы
  *     запросов ни прислали, за сутки устройство и сеть получают не больше
  *     лимита — провайдерский счёт остаётся предсказуемым;
- *  3) клампы параметров (max_tokens, temperature) — запрос не может стоить
+ *  3) сообщение чата списывается здесь же, до вызова провайдера: недельная
+ *     квота/пакет, затем Y. Клиент не может обойти это, дёрнув прокси напрямую;
+ *  4) клампы параметров (max_tokens, temperature) — запрос не может стоить
  *     дороже, чем рассчитан;
- *  4) ключи провайдеров живут только в Secrets и в ответах не появляются.
+ *  5) ключи провайдеров живут только в Secrets и в ответах не появляются.
+ *
+ * Возврат: если провайдер ответил ошибкой или пустотой, списание сообщения
+ * откатывается по квитанции `wallet_chat_spends.spendId`.
  */
 
 type DailyQuota = { device: number; ip: number };
@@ -226,6 +232,121 @@ async function guardPaidCall(
 }
 
 /**
+ * Списание одного сообщения чата. Делается в ai-proxy, а не в клиенте: иначе
+ * прямой POST в прокси (Origin можно подделать, device-key придумать) получал
+ * бы ответ модели бесплатно. SQL сам решает, откуда взять единицы — недельная
+ * квота, купленный пакет или Y — и возвращает квитанцию для отката.
+ *
+ * Админка (проверенный ADMIN_PASSWORD) не тратит кошелёк устройства.
+ */
+type ChatCharge =
+  | {
+      ok: true;
+      spendId: number;
+      costY: number;
+      units: number;
+      fromWeek: number;
+      fromPaid: number;
+      wallet: unknown;
+    }
+  | { ok: false; response: Response };
+
+function chatDevice(req: Request): string {
+  return (req.headers.get("x-device-key") ?? "").trim();
+}
+
+async function chargeChatMessage(
+  admin: Db,
+  req: Request,
+  isAdmin: boolean,
+  modelId: string,
+): Promise<ChatCharge> {
+  if (isAdmin) {
+    return {
+      ok: true,
+      spendId: 0,
+      costY: 0,
+      units: 0,
+      fromWeek: 0,
+      fromPaid: 0,
+      wallet: null,
+    };
+  }
+
+  const { data, error } = await admin.rpc("wallet_spend_chat", {
+    p_device: chatDevice(req),
+    p_api_id: realModelId(modelId),
+  });
+  if (error) {
+    console.error("wallet_spend_chat:", error.message);
+    return {
+      ok: false,
+      response: errorResponse(
+        "Кошелёк недоступен: примените миграцию supabase/migrations/20261111223000_server_wallet.sql.",
+        503,
+      ),
+    };
+  }
+
+  const row = data as Record<string, unknown> | null;
+  if (!row || row.ok !== true) {
+    const need = Number(row?.need) || 0;
+    return {
+      ok: false,
+      response: jsonResponse(
+        {
+          error:
+            need > 0
+              ? `Не хватает ${need} Y для этой модели — пополни баланс.`
+              : "Сообщения по квоте закончились, а Y не хватает — пополни баланс.",
+          code: "insufficient_funds",
+          need,
+          wallet: row?.snapshot ?? null,
+        },
+        402,
+      ),
+    };
+  }
+
+  const spendId = Number(row.spendId);
+  if (!Number.isFinite(spendId) || spendId <= 0) {
+    return { ok: false, response: errorResponse("Кошелёк не выдал квитанцию списания", 503) };
+  }
+
+  return {
+    ok: true,
+    spendId,
+    costY: Number(row.costY) || 0,
+    units: Number(row.units) || 0,
+    fromWeek: Number(row.fromWeek) || 0,
+    fromPaid: Number(row.fromPaid) || 0,
+    wallet: row.snapshot ?? null,
+  };
+}
+
+async function refundChatMessage(
+  admin: Db,
+  req: Request,
+  spendId: number,
+): Promise<unknown> {
+  if (!spendId) return null;
+  const { data, error } = await admin.rpc("wallet_refund_chat", {
+    p_device: chatDevice(req),
+    p_spend_id: spendId,
+  });
+  if (error) {
+    console.error("wallet_refund_chat:", error.message);
+    return null;
+  }
+  const row = data as Record<string, unknown> | null;
+  if (!row || row.ok !== true) {
+    console.error("wallet_refund_chat: refused", row);
+    return null;
+  }
+  return row.snapshot ?? null;
+}
+
+/**
  * Именованные серверные system-промпты (кроме чат-персоны из ai_settings).
  * Пока один — для админского ассистента фасовки каталога.
  */
@@ -368,6 +489,13 @@ function resolveProvider(provider: string | null): { apiKey: string; baseUrl: st
       const pboKey = Deno.env.get("PROBLEMBO_API_TOKEN");
       return pboKey ? { apiKey: pboKey, baseUrl: "https://problembo.com/apis/v1/client" } : null;
     }
+    // Ofox — OpenAI-совместимый шлюз (чат, картинки, видео). Ключ в
+    // OFOX_API_KEY, base всегда api.ofox.ai/v1: id моделей уже с префиксом
+    // провайдера (openai/gpt-6-luna), поэтому уходят как есть.
+    if (provider === "ofox") {
+      const ofoxKey = Deno.env.get("OFOX_API_KEY");
+      return ofoxKey ? { apiKey: ofoxKey, baseUrl: "https://api.ofox.ai/v1" } : null;
+    }
     // Вне карты (включая «vibecode» и null) — дефолтный провайдер.
     return defaultKey ? { apiKey: defaultKey, baseUrl: (Deno.env.get("AI_BASE_URL") ?? "https://api.venice.ai/api/v1").replace(/\/+$/, "") } : null;
   }
@@ -422,6 +550,11 @@ Deno.serve(async (req: Request) => {
       if (isAdmin) {
         return jsonResponse({
           configured: Boolean(Deno.env.get("AI_API_KEY")),
+          // Статус ключей по провайдерам: админка показывает, чего не хватает.
+          providers: {
+            ofox: Boolean(Deno.env.get("OFOX_API_KEY")),
+            problembo: Boolean(Deno.env.get("PROBLEMBO_API_TOKEN")),
+          },
           systemPrompt: settings.systemPrompt,
           allowedModels: settings.allowedModels,
         });
@@ -481,10 +614,10 @@ Deno.serve(async (req: Request) => {
         return await handleTts(admin, modelId, body);
       }
       if (kind === "music" || kind === "sfx") {
-        return await handleVeniceAudio(admin, kind, modelId, body);
+        return await handleAudio(admin, kind, modelId, body);
       }
       if (kind === "video") {
-        return await handleVeniceVideo(admin, modelId, body);
+        return await handleVideo(admin, modelId, body);
       }
 
       const messages = Array.isArray(body.messages) ? body.messages : null;
@@ -531,34 +664,80 @@ Deno.serve(async (req: Request) => {
         ),
       ];
 
-      const upstream = await fetch(`${creds.baseUrl}/chat/completions`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${creds.apiKey}`,
-        },
-        body: JSON.stringify({
-          model: realModelId(modelId),
-          messages: payloadMessages,
-          // Клампы: клиент не может заказать «дороже, чем рассчитано».
-          temperature: Math.min(2, Math.max(0, typeof body.temperature === "number" ? body.temperature : 0.9)),
-          max_tokens: Math.min(
-            1200,
-            Math.max(1, Math.floor(typeof body.maxTokens === "number" ? body.maxTokens : 600)),
-          ),
-          stream: false,
-        }),
-      });
+      // Списываем ДО провайдера: даже прямой POST в прокси теперь платный.
+      // SQL сам выбирает карман (неделя / пакет / Y) и выдаёт квитанцию.
+      const charge = await chargeChatMessage(admin, req, isAdmin, modelId);
+      if (!charge.ok) return charge.response;
 
-      if (!upstream.ok) {
-        const text = await upstream.text().catch(() => "");
-        return errorResponse(`Provider error ${upstream.status}: ${text.slice(0, 200)}`, 502);
+      try {
+        const upstream = await fetch(`${creds.baseUrl}/chat/completions`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${creds.apiKey}`,
+          },
+          body: JSON.stringify({
+            model: realModelId(modelId),
+            messages: payloadMessages,
+            // Клампы: клиент не может заказать «дороже, чем рассчитано».
+            temperature: Math.min(2, Math.max(0, typeof body.temperature === "number" ? body.temperature : 0.9)),
+            max_tokens: Math.min(
+              1200,
+              Math.max(1, Math.floor(typeof body.maxTokens === "number" ? body.maxTokens : 600)),
+            ),
+            stream: false,
+          }),
+        });
+
+        if (!upstream.ok) {
+          const text = await upstream.text().catch(() => "");
+          const wallet = await refundChatMessage(admin, req, charge.spendId);
+          return jsonResponse(
+            {
+              error: `Provider error ${upstream.status}: ${text.slice(0, 200)}`,
+              code: "provider",
+              refunded: charge.spendId > 0,
+              wallet,
+            },
+            502,
+          );
+        }
+
+        const data = await upstream.json();
+        const content: string | undefined = data?.choices?.[0]?.message?.content;
+        if (!content) {
+          const wallet = await refundChatMessage(admin, req, charge.spendId);
+          return jsonResponse(
+            {
+              error: "Empty response from provider",
+              code: "provider",
+              refunded: charge.spendId > 0,
+              wallet,
+            },
+            502,
+          );
+        }
+
+        return jsonResponse({
+          content: content.trim(),
+          ...(charge.spendId > 0
+            ? {
+                spend: {
+                  spendId: charge.spendId,
+                  costY: charge.costY,
+                  units: charge.units,
+                  fromWeek: charge.fromWeek,
+                  fromPaid: charge.fromPaid,
+                },
+                wallet: charge.wallet,
+              }
+            : {}),
+        });
+      } catch (e) {
+        // Сбой сети/JSON после списания — возвращаем единицы по квитанции.
+        await refundChatMessage(admin, req, charge.spendId);
+        throw e;
       }
-
-      const data = await upstream.json();
-      const content: string | undefined = data?.choices?.[0]?.message?.content;
-      if (!content) return errorResponse("Empty response from provider", 502);
-      return jsonResponse({ content: content.trim() });
     }
 
     return errorResponse("Method not allowed", 405);
@@ -566,6 +745,57 @@ Deno.serve(async (req: Request) => {
     return errorResponse(e instanceof Error ? e.message : "Unexpected error", 500);
   }
 });
+
+/**
+ * Видео: у каждого провайдера свой протокол.
+ *   • Ofox — OpenAI-совместимые асинхронные задания /videos;
+ *   • Problembo — контракт video-gen/tasks;
+ *   • Venice — /video/queue + /video/retrieve (старый адаптер).
+ */
+async function handleVideo(
+  admin: Db,
+  modelId: string,
+  body: Record<string, unknown>,
+): Promise<Response> {
+  const row = await loadStudioModel(admin, "video", modelId);
+  if (!row) return errorResponse("Model is not allowed", 403);
+  if (!row.active) return errorResponse("Модель выключена админом", 403);
+  const creds = resolveProvider(row.provider);
+  if (!creds) return errorResponse("Ключ провайдера не настроен на сервере", 503);
+
+  if (/api\.ofox\.ai/.test(creds.baseUrl)) {
+    return await handleOfoxVideo(creds, row.api_id, body);
+  }
+  if (/problembo\.com/.test(creds.baseUrl)) {
+    return await handleProblemboVideo(creds, row.api_id, body);
+  }
+  return await handleVeniceVideo(admin, modelId, body);
+}
+
+/**
+ * Аудио: музыка/звуки. Venice — нативные /audio/*, Problembo — контракт
+ * music-generation. Ofox музыки не даёт (только TTS), это ошибка каталога.
+ */
+async function handleAudio(
+  admin: Db,
+  kind: string,
+  modelId: string,
+  body: Record<string, unknown>,
+): Promise<Response> {
+  const row = await loadStudioModel(admin, kind, modelId);
+  if (!row) return errorResponse("Model is not allowed", 403);
+  if (!row.active) return errorResponse("Модель выключена админом", 403);
+  const creds = resolveProvider(row.provider);
+  if (!creds) return errorResponse("Ключ провайдера не настроен на сервере", 503);
+
+  if (/problembo\.com/.test(creds.baseUrl)) {
+    return await handleProblemboMusic(creds, row.api_id, body);
+  }
+  if (/api\.ofox\.ai/.test(creds.baseUrl)) {
+    return errorResponse("Ofox не поддерживает генерацию музыки — выбери другую модель", 400);
+  }
+  return await handleVeniceAudio(admin, kind, modelId, body);
+}
 
 /** Генерация картинки: OpenAI-совместимый POST {base}/images/generations. */
 async function handleImage(
@@ -737,6 +967,212 @@ async function handleProblemboImage(
   );
 }
 
+/**
+ * Ofox video: POST /videos → id; GET /videos/{id}, пока status не completed.
+ * Ответы OpenAI-совместимые, но поле ссылки не одно — пробуем известные.
+ * Готовый файл кладём в R2 (ссылки провайдера короткоживущие).
+ */
+async function handleOfoxVideo(
+  creds: { apiKey: string; baseUrl: string },
+  apiId: string,
+  body: Record<string, unknown>,
+): Promise<Response> {
+  const prompt = typeof body.prompt === "string" ? body.prompt.slice(0, 4000) : "";
+  if (!prompt.trim()) return errorResponse("prompt required", 400);
+  const seconds = Math.min(
+    15,
+    Math.max(3, Number.parseInt(String(body.duration ?? "5"), 10) || 5),
+  );
+  const aspect = typeof body.aspectRatio === "string" ? body.aspectRatio : "16:9";
+  const resolution = body.resolution === "720p" ? "720p" : "1080p";
+
+  const createRes = await fetch(`${creds.baseUrl}/videos`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${creds.apiKey}` },
+    body: JSON.stringify({
+      model: apiId,
+      prompt,
+      duration: seconds,
+      resolution,
+      generate_audio: true,
+      ...(aspect === "16:9" || aspect === "9:16" || aspect === "1:1" ? { aspect_ratio: aspect } : {}),
+    }),
+  });
+  if (!createRes.ok) {
+    const text = await createRes.text().catch(() => "");
+    return errorResponse(`Ofox video ${createRes.status}: ${text.slice(0, 200)}`, 502);
+  }
+  const created = (await createRes.json()) as { id?: string; status?: string };
+  const jobId = created.id;
+  if (!jobId) return errorResponse("Ofox не вернул id видео-задания", 502);
+
+  try {
+    for (let attempt = 0; attempt < 18; attempt++) {
+      await sleep(attempt === 0 ? 2500 : 5000);
+      const pollRes = await fetch(`${creds.baseUrl}/videos/${jobId}`, {
+        headers: { Authorization: `Bearer ${creds.apiKey}` },
+      });
+      if (!pollRes.ok) continue;
+      const job = (await pollRes.json()) as Record<string, unknown> & {
+        status?: string;
+        error?: { message?: string } | string;
+      };
+      const status = String(job.status ?? "");
+      if (status === "failed" || status === "cancelled" || status === "expired") {
+        const err = typeof job.error === "string" ? job.error : job.error?.message;
+        return errorResponse(`Ofox видео: ${status} ${err ?? ""}`.trim(), 502);
+      }
+      if (status !== "completed" && status !== "succeeded") continue;
+
+      const url = ofoxVideoUrl(job);
+      if (!url) return errorResponse("Ofox: видео готово, но без ссылки", 502);
+      const file = await fetch(url, { headers: { Authorization: `Bearer ${creds.apiKey}` } });
+      if (!file.ok) return errorResponse(`Не удалось скачать видео (${file.status})`, 502);
+      const mime = (file.headers.get("content-type") ?? "video/mp4").split(";")[0];
+      return jsonResponse({ url: await storeVideo(await file.arrayBuffer(), mime) });
+    }
+    return errorResponse("Видео не досчиталось за отведённое время — запусти ещё раз", 504);
+  } catch (e) {
+    return errorResponse(e instanceof Error ? e.message : "Ofox video error", 502);
+  }
+}
+
+/** Ссылка на готовое видео Ofox: поле зависит от модели/версии API. */
+function ofoxVideoUrl(job: Record<string, unknown>): string | null {
+  const pick = (v: unknown): string | null =>
+    typeof v === "string" && /^https?:\/\//.test(v) ? v : null;
+  const direct = pick(job.url) ?? pick(job.video_url) ?? pick(job.download_url);
+  if (direct) return direct;
+  const output = job.output as Record<string, unknown> | undefined;
+  const fromOutput = output ? pick(output.url) ?? pick(output.video_url) : null;
+  if (fromOutput) return fromOutput;
+  const data = job.data as Array<{ url?: string }> | undefined;
+  return pick(data?.[0]?.url);
+}
+
+/** Соотношение из UI ("16:9" / "9:16") в enum Problembo. */
+function problemboVideoRatio(aspect: string): string {
+  if (aspect === "9:16") return "VERTICAL";
+  if (aspect === "1:1") return "SQUARE";
+  return "HORIZONTAL";
+}
+
+/**
+ * Общий поллинг задачи Problembo: /operations отдаёт статус и items[].
+ * Возвращает ссылку результата или бросает понятную ошибку.
+ */
+async function problemboWaitResult(
+  creds: { apiKey: string; baseUrl: string },
+  taskId: string,
+  attempts = 18,
+): Promise<{ url: string; mime: string | null }> {
+  for (let attempt = 0; attempt < attempts; attempt++) {
+    await sleep(attempt === 0 ? 2500 : 5000);
+    const res = await fetch(`${creds.baseUrl}/operations/${taskId}`, {
+      headers: { Authorization: `Bearer ${creds.apiKey}` },
+    });
+    if (!res.ok) continue;
+    const task = (await res.json()) as {
+      status?: string;
+      error?: { key?: string; message?: string };
+      result?: { items?: Array<{ url?: string; kind?: string }> };
+    };
+    const status = String(task.status ?? "");
+    if (status === "SUCCEEDED") {
+      const url = task.result?.items?.[0]?.url;
+      if (!url) throw new Error("Problembo: задача успешна, но без ссылки");
+      return { url, mime: null };
+    }
+    if (status === "FAILED" || status === "TIMED_OUT" || status === "CANCELLED") {
+      throw new Error(`Problembo: ${status} ${task.error?.key ?? task.error?.message ?? ""}`.trim());
+    }
+  }
+  throw new Error("Problembo: задача не завершилась за отведённое окно");
+}
+
+/** Problembo video-gen: prompts[] + videoLength, результат — mp4 в R2. */
+async function handleProblemboVideo(
+  creds: { apiKey: string; baseUrl: string },
+  apiId: string,
+  body: Record<string, unknown>,
+): Promise<Response> {
+  const prompt = typeof body.prompt === "string" ? body.prompt.slice(0, 4000) : "";
+  if (!prompt.trim()) return errorResponse("prompt required", 400);
+  const seconds = Math.min(
+    20,
+    Math.max(3, Number.parseInt(String(body.duration ?? "5"), 10) || 5),
+  );
+  try {
+    const createRes = await fetch(`${creds.baseUrl}/video-gen/tasks`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${creds.apiKey}` },
+      body: JSON.stringify({
+        modelId: apiId,
+        prompts: [prompt],
+        videoLength: seconds,
+        aspectRatio: problemboVideoRatio(
+          typeof body.aspectRatio === "string" ? body.aspectRatio : "16:9",
+        ),
+        storageRegion: "global",
+      }),
+    });
+    if (!createRes.ok) {
+      const text = await createRes.text().catch(() => "");
+      return errorResponse(`Problembo video ${createRes.status}: ${text.slice(0, 200)}`, 502);
+    }
+    const { taskId } = (await createRes.json()) as { taskId?: string };
+    if (!taskId) return errorResponse("Problembo не вернул taskId", 502);
+
+    const { url } = await problemboWaitResult(creds, taskId);
+    const file = await fetch(url);
+    if (!file.ok) return errorResponse(`Не удалось скачать видео (${file.status})`, 502);
+    const mime = (file.headers.get("content-type") ?? "video/mp4").split(";")[0];
+    return jsonResponse({ url: await storeVideo(await file.arrayBuffer(), mime) });
+  } catch (e) {
+    return errorResponse(e instanceof Error ? e.message : "Problembo video error", 502);
+  }
+}
+
+/** Problembo music-generation: INSPIRATION-режим, один трек → data-URI. */
+async function handleProblemboMusic(
+  creds: { apiKey: string; baseUrl: string },
+  apiId: string,
+  body: Record<string, unknown>,
+): Promise<Response> {
+  const prompt = typeof body.prompt === "string" ? body.prompt.slice(0, 2000) : "";
+  if (!prompt.trim()) return errorResponse("prompt required", 400);
+  try {
+    const createRes = await fetch(`${creds.baseUrl}/music-generation/tasks`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${creds.apiKey}` },
+      body: JSON.stringify({
+        modelId: apiId === "auto" ? undefined : apiId,
+        guidanceMode: "INSPIRATION",
+        prompt,
+        resultCount: 1,
+        ...(typeof body.duration === "number" && body.duration > 0
+          ? { durationSeconds: Math.round(body.duration) }
+          : {}),
+        storageRegion: "global",
+      }),
+    });
+    if (!createRes.ok) {
+      const text = await createRes.text().catch(() => "");
+      return errorResponse(`Problembo music ${createRes.status}: ${text.slice(0, 200)}`, 502);
+    }
+    const { taskId } = (await createRes.json()) as { taskId?: string };
+    if (!taskId) return errorResponse("Problembo не вернул taskId", 502);
+
+    const { url } = await problemboWaitResult(creds, taskId, 24);
+    const file = await fetch(url);
+    if (!file.ok) return errorResponse(`Не удалось скачать трек (${file.status})`, 502);
+    const mime = (file.headers.get("content-type") ?? "audio/mpeg").split(";")[0];
+    return jsonResponse({ audio: dataUrlFor(mime, await file.arrayBuffer()) });
+  } catch (e) {
+    return errorResponse(e instanceof Error ? e.message : "Problembo music error", 502);
+  }
+}
+
 /** TTS: OpenAI-совместимый POST {base}/audio/speech → data-URI MP3. */
 async function handleTts(
   admin: Db,
@@ -757,16 +1193,29 @@ async function handleTts(
   // (alloy/onyx/…) не существуют и дают 400 — подменяем дефолтом.
   const wanted = typeof body.voice === "string" ? body.voice.trim() : "";
   const OPENAI_VOICES = new Set(["alloy", "echo", "fable", "onyx", "nova", "shimmer"]);
-  const voice = isVenice(creds.baseUrl)
+  const isOfox = /api\.ofox\.ai/.test(creds.baseUrl);
+  let voice = isVenice(creds.baseUrl)
     ? wanted && !OPENAI_VOICES.has(wanted.toLowerCase())
       ? wanted
       : "af_sky"
     : wanted || "alloy";
+  // Ofox принимает нативные голоса моделей и свои значения response_format:
+  // ElevenLabs — id вида JBFqn…, Gemini TTS — имена вроде Kore и только wav.
+  let responseFormat = "mp3";
+  if (isOfox) {
+    if (row.api_id.startsWith("elevenlabs/")) {
+      voice = wanted && !OPENAI_VOICES.has(wanted.toLowerCase()) ? wanted : "JBFqnCBsd6RMkjVDRZzb";
+      responseFormat = "mp3_44100_128";
+    } else if (row.api_id.includes("-tts")) {
+      voice = wanted && !OPENAI_VOICES.has(wanted.toLowerCase()) ? wanted : "Kore";
+      responseFormat = "wav";
+    }
+  }
 
   const upstream = await fetch(`${creds.baseUrl}/audio/speech`, {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${creds.apiKey}` },
-    body: JSON.stringify({ model: row.api_id, input, voice, response_format: "mp3" }),
+    body: JSON.stringify({ model: row.api_id, input, voice, response_format: responseFormat }),
   });
 
   if (!upstream.ok) {
@@ -828,6 +1277,30 @@ const VENICE_RATIOS = ["1:1", "3:2", "16:9", "21:9", "2:3", "9:16", "3:4", "4:3"
 
 function isVenice(baseUrl: string): boolean {
   return /api\.venice\.ai/.test(baseUrl);
+}
+
+/**
+ * Цена видео за секунду, USD: из живого прайса Ofox (модели /videos) и
+ * ориентира Problembo. Нужна только для оценки до списания — точную сумму
+ * всё равно платит владелец по факту, а ценник в Y считается с наценкой.
+ */
+const VIDEO_USD_PER_SECOND: Record<string, number> = {
+  "ofox:alibaba/wan-3.0": 0.054,
+  "ofox:alibaba/wan-3.0-prime": 0.064,
+  "ofox:bytedance/seedance-2.0-fast": 0.06,
+  "ofox:bytedance/seedance-2.5": 0.11,
+  "problembo:wildclips_v4.6": 0.08,
+  "problembo:wildclips_v4.5": 0.08,
+  "problembo:wildclips_v4.4": 0.08,
+  "problembo:wildclips_v4.6_long": 0.08,
+  "problembo:framy_nsfw_v1.7": 0.09,
+  "problembo:framy_nsfw_v1.8": 0.09,
+  "problembo:framy_v2.0": 0.09,
+  "problembo:grok-imagine-video-1.5": 0.07,
+};
+
+function videoUsdPerSecond(provider: string, apiId: string): number {
+  return VIDEO_USD_PER_SECOND[`${provider}:${apiId}`] ?? (provider === "problembo" ? 0.08 : 0.11);
 }
 
 function usdToY(usd: number, plan = "free"): number {
@@ -1131,7 +1604,21 @@ async function handleEstimate(
   const creds = resolveProvider(row.provider);
   if (!creds) return errorResponse("Ключ провайдера не настроен на сервере", 503);
   if (!isVenice(creds.baseUrl)) {
-    return errorResponse("Оценка цены поддерживается только для Venice", 501);
+    // Ofox/Problembo не дают quote-эндпоинт: считаем по прайсу «за секунду»/
+    // «за трек» с той же наценкой, что и Venice, чтобы UI не показывал 0 Y.
+    const seconds = Math.min(
+      20,
+      Math.max(1, Number.parseInt(String(body.duration ?? "5"), 10) || 5),
+    );
+    const usd =
+      modelKind === "video"
+        ? videoUsdPerSecond(row.provider ?? "", row.api_id) * seconds
+        : modelKind === "music" || modelKind === "sfx"
+          ? 0.08
+          : 0;
+    if (usd <= 0) return errorResponse("Оценка цены для этого вида не поддерживается", 501);
+    const plan = typeof body.plan === "string" ? body.plan : "free";
+    return jsonResponse({ usd, y: usdToY(usd, plan), plan });
   }
 
   try {

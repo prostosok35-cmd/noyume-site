@@ -203,8 +203,11 @@ export default function Generate() {
     setError(null);
     setBusy(true);
     busyRef.current = true;
+    // Квитанция списания: возврат возможен только по ней, сумму сервер помнит.
+    let spendId: number | null = null;
     try {
-      if (!spend(priceY, `студия: ${studioModelLabel(model)}`)) {
+      spendId = await spend(priceY, `студия: ${studioModelLabel(model)}`);
+      if (spendId === null) {
         setError(t.gen.notEnough(missing));
         return;
       }
@@ -256,7 +259,7 @@ export default function Generate() {
         });
       }
     } catch (e) {
-      refund(priceY, `студия: ошибка — ${studioModelLabel(model)}`);
+      if (spendId !== null) void refund(spendId, `студия: ошибка — ${studioModelLabel(model)}`);
       setError(providerErrorMessage(e, t.gen.unknownError));
     } finally {
       setBusy(false);

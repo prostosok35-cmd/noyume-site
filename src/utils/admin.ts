@@ -23,25 +23,47 @@ export const FUNCTION_URL = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/a
 
 async function adminCall(action: string, payload: Record<string, unknown> = {}): Promise<unknown> {
   const password = getAdminPassword();
-  if (!password) throw new Error('Not authenticated');
+  if (!password) throw new Error('Нет админ-сессии — войди заново.');
 
-  const response = await fetch(FUNCTION_URL, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${password}`,
-    },
-    body: JSON.stringify({ action, ...payload }),
-  });
+  // Без таймаута зависший запрос оставлял кнопку входа в «Checking...»
+  // навсегда — fetch не бросает ошибку, пока браузер ждёт ответ.
+  const controller = new AbortController();
+  const timeout = window.setTimeout(() => controller.abort(), 15000);
+  let response: Response;
+  try {
+    response = await fetch(FUNCTION_URL, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${password}`,
+      },
+      body: JSON.stringify({ action, ...payload }),
+      signal: controller.signal,
+    });
+  } catch {
+    // Раньше любая сетевая ошибка выглядела как «неверный пароль»:
+    // fetch бросал, а форма входа ловила всё одним сообщением.
+    throw new Error('Нет связи с сервером админки. Проверь интернет и повтори.');
+  } finally {
+    window.clearTimeout(timeout);
+  }
+
+  const raw = await response.text();
+  let data: { error?: string } | null = null;
+  try {
+    data = raw ? (JSON.parse(raw) as { error?: string }) : null;
+  } catch {
+    // 5xx от прокси/шлюза может прийти HTML — не выдаём его за пароль.
+  }
 
   if (response.status === 401) {
     clearAdminPassword();
-    throw new Error('Invalid admin password');
+    throw new Error('Неверный пароль админки.');
   }
-
-  const data = await response.json();
   if (!response.ok) {
-    throw new Error(data.error || 'Request failed');
+    throw new Error(
+      data?.error || `Сервер админки ответил ${response.status}. Повтори позже.`,
+    );
   }
 
   // Запись в каталог — говорим витрине перечитать данные без перезагрузки.

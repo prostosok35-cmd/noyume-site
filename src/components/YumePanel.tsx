@@ -13,6 +13,7 @@ import {
   packPriceFor,
   planPrice,
   pricePerYFor,
+  type ChatPack,
   type PlanId,
   type PlanPeriod,
 } from '@/constants/economy';
@@ -40,15 +41,19 @@ export default function YumePanel({ open, onClose }: YumePanelProps) {
   const [buyNote, setBuyNote] = useState<string | null>(null);
   const [buyError, setBuyError] = useState<string | null>(null);
 
-  const buyMessages = (messages: number, cost: number) => {
-    const res = buyChatMessages(messages, cost);
+  const buyMessages = async (pack: ChatPack) => {
+    // Размер и цену пака проверяет сервер по его id — клиентские числа не
+    // участвуют, иначе пакет можно было бы «купить» за 1 Y.
+    const res = await buyChatMessages(pack.id);
     if (!res.ok) {
       setBuyNote(null);
-      setBuyError(t.yume.chatBuyFailed(res.need));
+      setBuyError(
+        res.error === 'network' ? t.chat.unknownError : t.yume.chatBuyFailed(res.need),
+      );
       return;
     }
     setBuyError(null);
-    setBuyNote(t.yume.chatBought(messages));
+    setBuyNote(t.yume.chatBought(pack.messages));
   };
 
   // Потолок заработанных Y по тарифам — это и есть стимул взять тариф выше.
@@ -198,7 +203,7 @@ export default function YumePanel({ open, onClose }: YumePanelProps) {
                 return (
                   <button
                     key={pack.id}
-                    onClick={() => buyMessages(pack.messages, cost)}
+                    onClick={() => void buyMessages(pack)}
                     disabled={!affordable}
                     title={affordable ? undefined : t.chat.notEnough(cost - balance)}
                     className="px-3 py-2.5 rounded-xl text-xs font-semibold border border-yume-400/30 bg-graphite-800/40 text-yume-100 hover:bg-yume-500/15 active:scale-95 transition-all disabled:opacity-40 disabled:cursor-not-allowed"
@@ -228,7 +233,7 @@ export default function YumePanel({ open, onClose }: YumePanelProps) {
               <div className="mt-3">
                 {claim.ready ? (
                   <button
-                    onClick={() => claimBonus()}
+                    onClick={() => void claimBonus()}
                     disabled={claim.nextY === 0}
                     className="w-full px-4 py-2.5 rounded-xl text-sm font-semibold bg-yume-500 text-white hover:bg-yume-400 active:scale-95 transition-all disabled:opacity-40 disabled:cursor-not-allowed"
                   >
@@ -360,7 +365,7 @@ export default function YumePanel({ open, onClose }: YumePanelProps) {
                       ))}
                     </ul>
                     <button
-                      onClick={() => setPlan(id)}
+                      onClick={() => void setPlan(id)}
                       disabled={isCurrent}
                       className={`mt-2.5 w-full px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
                         isCurrent

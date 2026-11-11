@@ -7,12 +7,11 @@
  * модели цена стала убыточной. Цену (price_y) владелец по-прежнему правит в
  * админке; здесь только нижняя граница «в минус не продаём».
  *
- * Источники: GET /models у Venice (окт 2026) и прайс vibecode.moe (со слов
- * владельца, scripts/update-models-20261017.sql). Для quote-моделей (видео,
- * звук по секундам) себестоимость приходит живьём из /video/quote и
- * /audio/quote, поэтому здесь она нужна только для справки.
+ * Источники (ноябрь 2026):
+ *   • Ofox — GET https://api.ofox.ai/v1/models (pricing в USD за токен/сек/шт);
+ *   • Problembo — каталоги /api/v1/image-gen и /api/v1/video-gen + прайс услуг.
  *
- * Чат: провайдеры берут деньги за токены, поэтому в таблице — оценка одного
+ * Чат: провайдеры берут деньги за токены, поэтому ниже — оценка одного
  * сообщения (~1K промпта с историей + ~500 токенов ответа).
  */
 
@@ -35,39 +34,53 @@ export interface ModelCost {
 
 /** Ключ — `provider:api_id` (как в ai_models). */
 export const MODEL_COSTS: Record<string, ModelCost> = {
-  // ── vibecode.moe: картинки ────────────────────────────────────────────
-  'vibecode:gpt-image-2': { usd: 0.013, unit: 'image', source: 'прайс vibecode, окт 2026' },
-  'vibecode:gpt-image-2.5': { usd: 0.02, unit: 'image', source: 'прайс vibecode, окт 2026' },
-  'vibecode:gpt-image-2.5-flare': { usd: 0.049, unit: 'image', source: 'прайс vibecode, окт 2026' },
-  'vibecode:gpt-image-2.5-sunburst': { usd: 0.049, unit: 'image', source: 'прайс vibecode, окт 2026' },
-  'vibecode:gpt-image-2-vip': { usd: 0.043, unit: 'image', source: 'прайс vibecode, окт 2026 (4K)' },
-  'vibecode:nano-banana-2.1': { usd: 0.059, unit: 'image', source: 'прайс vibecode, окт 2026' },
+  // ── Ofox: чат ──────────────────────────────────────────────────────────
+  // 1K входа + 500 выхода; цены за 1M токенов из /v1/models.
+  'ofox:openai/gpt-6-luna': { usd: 0.00035, unit: 'message', source: 'ofox.ai $0.10/$0.50 за 1M' },
+  'ofox:anthropic/claude-haiku-5.5': { usd: 0.00035, unit: 'message', source: 'ofox.ai $0.10/$0.50 за 1M' },
+  'ofox:qwen/qwen3.8-flash': { usd: 0.000305, unit: 'message', source: 'ofox.ai $0.11/$0.39 за 1M' },
+  'ofox:z-ai/glm-5.3-flash': { usd: 0.0004, unit: 'message', source: 'ofox.ai $0.15/$0.50 за 1M' },
+  'ofox:volcengine/doubao-seed-character': { usd: 0.00062, unit: 'message', source: 'ofox.ai $0.177/$0.884 за 1M' },
+  'ofox:deepseek/deepseek-v4.1-flash': { usd: 0.0009, unit: 'message', source: 'ofox.ai $0.30/$1.20 за 1M' },
+  'ofox:minimax/minimax-m3': { usd: 0.0018, unit: 'message', source: 'ofox.ai $0.60/$2.40 за 1M' },
 
-  // ── vibecode.moe: чат ─────────────────────────────────────────────────
-  // $0.098 / $0.30 за 1M токенов входа/выхода → ≈$0.0003 за сообщение.
-  'vibecode:grok-4-6': { usd: 0.0003, unit: 'message', source: 'прайс vibecode, оценка за сообщение' },
-  'vibecode:grok-4-7': { usd: 0.0003, unit: 'message', source: 'прайс vibecode, оценка за сообщение' },
+  // ── Ofox: картинки ────────────────────────────────────────────────────
+  'ofox:openai/gpt-image-2': { usd: 0.053, unit: 'image', source: 'ofox.ai, medium ≈$0.053' },
+  'ofox:openai/gpt-image-2.5-flare': { usd: 0.06, unit: 'image', source: 'ofox.ai, оценка по токенам' },
+  'ofox:google/gemini-nano-banana-2.1': { usd: 0.03, unit: 'image', source: 'ofox.ai output_image' },
+  'ofox:qwen/qwen-image-3.0': { usd: 0.03, unit: 'image', source: 'ofox.ai $0.03/картинка' },
+  'ofox:qwen/qwen-image-3.0-pro': { usd: 0.07, unit: 'image', source: 'ofox.ai $0.07/картинка' },
 
-  // ── Venice: картинки ──────────────────────────────────────────────────
-  'venice:seedream-v4': { usd: 0.05, unit: 'image', source: 'venice.ai /models, окт 2026' },
-  'venice:qwen-edit-uncensored': { usd: 0.04, unit: 'edit', source: 'venice.ai /models, окт 2026' },
+  // ── Ofox: видео (за секунду, 1080p) ───────────────────────────────────
+  'ofox:alibaba/wan-3.0': { usd: 0.054, unit: 'video', source: 'ofox.ai $0.054/сек' },
+  'ofox:alibaba/wan-3.0-prime': { usd: 0.064, unit: 'video', source: 'ofox.ai $0.064/сек' },
+  'ofox:bytedance/seedance-2.0-fast': { usd: 0.06, unit: 'video', source: 'ofox.ai $0.06/сек' },
+  'ofox:bytedance/seedance-2.5': { usd: 0.11, unit: 'video', source: 'ofox.ai $0.11/сек' },
 
-  // ── Venice: чат ───────────────────────────────────────────────────────
-  // $0.20 / $0.90 за 1M токенов → ≈$0.0005 за сообщение.
-  'venice:venice-uncensored-1-2': { usd: 0.0005, unit: 'message', source: 'venice.ai /models, окт 2026' },
-  'venice:e2ee-gemma-4-26b-a4b-uncensored-p': { usd: 0.0006, unit: 'message', source: 'venice.ai /models, оценка' },
-  'venice:aion-labs-aion-3-5-mini': { usd: 0.0014, unit: 'message', source: 'venice.ai /models ($0.875/$1.75 за 1M)' },
+  // ── Ofox: озвучка (за 200 символов) ───────────────────────────────────
+  'ofox:elevenlabs/eleven_v4': { usd: 0.016, unit: 'voice-200-chars', source: 'ofox.ai $0.00008/символ' },
+  'ofox:google/gemini-3.8-flash-tts': { usd: 0.005, unit: 'voice-200-chars', source: 'ofox.ai, оценка' },
 
-  // ── Venice: озвучка (за 200 символов, как в price_unit) ───────────────
-  'venice:tts-inworld-1-5-max': { usd: 0.0025, unit: 'voice-200-chars', source: 'venice.ai /models ($12.5/1M симв.)' },
-  'venice:tts-minimax-speech-02-hd': { usd: 0.025, unit: 'voice-200-chars', source: 'venice.ai /models ($125/1M симв.)' },
-  'venice:elevenlabs-tts-v4': { usd: 0.0184, unit: 'voice-200-chars', source: 'venice.ai /models ($92/1M симв.)' },
+  // ── Problembo: картинки ───────────────────────────────────────────────
+  'problembo:waifu-studio-2.6': { usd: 0.04, unit: 'image', source: 'problembo.com, $0.04/шт' },
+  'problembo:xl-anime-9': { usd: 0.04, unit: 'image', source: 'problembo.com, $0.04/шт' },
+  'problembo:animake-v1.1': { usd: 0.025, unit: 'image', source: 'problembo.com, $0.025/шт' },
+  'problembo:animake-v1.2': { usd: 0.05, unit: 'image', source: 'problembo.com, $0.05/шт' },
+  'problembo:animake-v1.3': { usd: 0.05, unit: 'image', source: 'problembo.com, оценка' },
+  'problembo:velvet-render-v5-anime': { usd: 0.05, unit: 'image', source: 'problembo.com, $0.05/шт' },
+  'problembo:image-gpt-v3-generate': { usd: 0.05, unit: 'image', source: 'problembo.com, оценка' },
+  'problembo:ps-v5': { usd: 0.05, unit: 'image', source: 'problembo.com, оценка' },
+  'problembo:Manga Master v4': { usd: 0.04, unit: 'image', source: 'problembo.com, $0.04/шт' },
+  'problembo:nano-banana-2-generate': { usd: 0.05, unit: 'image', source: 'problembo.com, оценка' },
 
-  // ── Venice: музыка и звуки ────────────────────────────────────────────
-  'venice:lyria-3-pro': { usd: 0.1, unit: 'music-gen', source: 'venice.ai /models, окт 2026' },
-  // По секундам — точная цена приходит из /audio/quote.
-  'venice:sonilo-v1-1-sound-effects': { usd: 0.00207, unit: 'audio-quote', source: 'venice.ai /models ($0.0021/сек)' },
-  'venice:seed-audio-1-0': { usd: 0.00288, unit: 'audio-quote', source: 'venice.ai /models ($0.0029/сек)' },
+  // ── Problembo: видео (за секунду) ─────────────────────────────────────
+  'problembo:wildclips_v4.6': { usd: 0.08, unit: 'video', source: 'problembo.com, ориентир' },
+  'problembo:framy_nsfw_v1.7': { usd: 0.09, unit: 'video', source: 'problembo.com, ориентир' },
+  'problembo:framy_nsfw_v1.8': { usd: 0.09, unit: 'video', source: 'problembo.com, ориентир' },
+  'problembo:grok-imagine-video-1.5': { usd: 0.07, unit: 'video', source: 'problembo.com, ориентир' },
+
+  // ── Problembo: музыка ─────────────────────────────────────────────────
+  'problembo:suno-5.5': { usd: 0.08, unit: 'music-gen', source: 'problembo.com, ориентир за трек' },
 };
 
 /** Себестоимость модели; null — прайса нет (тогда цену ставим на глаз). */

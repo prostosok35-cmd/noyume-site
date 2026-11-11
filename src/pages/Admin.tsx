@@ -164,18 +164,25 @@ export default function Admin() {
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
+    const candidate = password.trim();
+    if (!candidate) {
+      setAuthError('Введи пароль.');
+      return;
+    }
     setAuthLoading(true);
     setAuthError('');
     try {
-      setAdminPassword(password);
+      setAdminPassword(candidate);
+      setPassword(candidate);
       const result = await adminApi.list('worlds');
-      if (Array.isArray(result)) {
-        setWorlds(result as unknown as WorldRow[]);
-        setAuthed(true);
+      if (!Array.isArray(result)) {
+        throw new Error('Сервер вернул неожиданный ответ. Обнови страницу и повтори.');
       }
-    } catch {
-      setAuthError('Invalid admin password');
-      clearAdminPassword();
+      setWorlds(result as unknown as WorldRow[]);
+      setAuthed(true);
+    } catch (err) {
+      // Показываем настоящую причину: сеть, 5xx или неверный пароль.
+      setAuthError(err instanceof Error ? err.message : 'Не удалось войти.');
     } finally {
       setAuthLoading(false);
     }
@@ -191,6 +198,7 @@ export default function Admin() {
 
   const refreshWorlds = useCallback(async () => {
     const data = await adminApi.list('worlds');
+    if (!Array.isArray(data)) throw new Error('Сервер вернул неожиданный список миров');
     setWorlds(data as unknown as WorldRow[]);
   }, []);
 
@@ -237,6 +245,8 @@ export default function Admin() {
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="Admin password"
+                autoComplete="off"
+                spellCheck={false}
                 className="w-full px-4 py-3 rounded-xl bg-graphite-900 border border-white/10 text-white placeholder-graphite-500 focus:outline-none focus:border-yume-400/60 transition-colors"
                 autoFocus
               />

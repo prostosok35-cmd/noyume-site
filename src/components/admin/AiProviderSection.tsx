@@ -4,10 +4,12 @@ import { fetchAiSettings, saveAiSettings, type AiSettings } from '@/services/aiC
 import { getAdminPassword } from '@/utils/admin';
 
 /**
- * Админский конфиг AI-прокси. Ключ провайдера здесь НЕ показывается и не
- * вводится: он задаётся серверно — `supabase secrets set AI_API_KEY=...`
- * (см. подсказку ниже), чтобы пользователь сайта никак не мог ни
- * «выбрать своего провайдера», ни вытащить ключ из браузера.
+ * Админский конфиг AI-прокси. Ключи провайдеров здесь НЕ показываются и не
+ * вводятся: они живут только в Secrets edge-function (см. подсказку ниже), а
+ * пользователь сайта не может ни выбрать провайдера, ни вытащить ключ.
+ *
+ * Каталог работает на двух провайдерах: Ofox (текст, картинки, видео, TTS)
+ * и Problembo (картинки 18+, видео, музыка).
  */
 export default function AiProviderSection() {
   const [loading, setLoading] = useState(true);
@@ -88,15 +90,26 @@ export default function AiProviderSection() {
         </div>
       )}
 
-      {/* Статус ключа */}
-      <div
-        className={`rounded-xl p-3 text-sm ${
-          status?.configured
-            ? 'border border-green-400/30 bg-green-400/10 text-green-300'
-            : 'border border-amber-400/30 bg-amber-400/10 text-amber-300'
-        }`}
-      >
-        {status === null ? '—' : status.configured ? 'Ключ настроен (Secrets: AI_API_KEY)' : 'Ключ НЕ задан — чат вернёт 503'}
+      {/* Статус ключей: провайдер без ключа отдаёт своим моделям 503 */}
+      <div className="grid gap-2 sm:grid-cols-2">
+        {(
+          [
+            ['Ofox', 'OFOX_API_KEY', status?.providers?.ofox],
+            ['Problembo', 'PROBLEMBO_API_TOKEN', status?.providers?.problembo],
+          ] as const
+        ).map(([name, env, ok]) => (
+          <div
+            key={env}
+            className={`rounded-xl p-3 text-sm ${
+              ok
+                ? 'border border-green-400/30 bg-green-400/10 text-green-300'
+                : 'border border-amber-400/30 bg-amber-400/10 text-amber-300'
+            }`}
+          >
+            <strong className="text-white">{name}</strong>{' '}
+            {status === null ? '—' : ok ? 'ключ задан' : `ключа нет — задай ${env}`}
+          </div>
+        ))}
       </div>
 
       <div>
@@ -105,7 +118,7 @@ export default function AiProviderSection() {
           value={modelsText}
           onChange={(e) => setModelsText(e.target.value)}
           className={inputCls}
-          placeholder="venice-uncensored-1-2, venice-uncensored-role-play, aion-labs-aion-3-5"
+          placeholder="openai/gpt-6-luna|GPT-6 Luna||1, deepseek/deepseek-v4.1-flash|DeepSeek||2"
         />
         <p className="mt-1 text-[11px] text-graphite-500">
           Только эти модели появятся в выборе у пользователей чата.
@@ -122,8 +135,7 @@ export default function AiProviderSection() {
           placeholder="Ты — ролевой собеседник NoYume…"
         />
         <p className="mt-1 text-[11px] text-graphite-500">
-          Добавляется сервером к каждому сообщению. В текущей версии промпт один на всех:
-          если нужна отдельная персона 18+ — добавим поле в ai_settings позже.
+          Добавляется сервером к каждому сообщению, если у чата нет карточки персонажа.
         </p>
       </div>
 
@@ -137,21 +149,22 @@ export default function AiProviderSection() {
 
       {/* Как задать ключ — в терминале, не здесь */}
       <div className="rounded-xl border border-white/10 bg-graphite-950/40 p-3 text-xs text-graphite-400">
-        <p className="mb-1.5 text-graphite-300">Ключи провайдеров задаются серверно (не здесь!):</p>
+        <p className="mb-1.5 text-graphite-300">Ключи задаются серверно (не здесь!):</p>
         <code className="block whitespace-pre-wrap break-all text-yume-200">
-          {`# Дефолт-провайдер (модели с provider = "" или "vibecode"):
-npx supabase functions secrets set AI_API_KEY=YOUR_KEY
-npx supabase functions secrets set AI_BASE_URL=https://api.venice.ai/api/v1
+          {`# Ofox — чат, картинки, видео, TTS (ключ из app.ofox.ai):
+npx supabase functions secrets set OFOX_API_KEY=sk-...
 
-# Venice — модели с provider = "venice":
-npx supabase functions secrets set VENICE_API_KEY=YOUR_VENICE_KEY
+# Problembo — картинки 18+, видео, музыка (токен начинается с pbo_pat_):
+npx supabase functions secrets set PROBLEMBO_API_TOKEN=pbo_pat_...
 
-# Problembo — модели с provider = "problembo" (токен начинается с pbo_pat_):
-npx supabase functions secrets set PROBLEMBO_API_TOKEN=pbo_pat_...`}
+# Необязательно: доппровайдеры картой (имя → base_url + имя секрета)
+npx supabase functions secrets set AI_PROVIDERS_JSON='{"myprov":{"base_url":"https://.../v1","key_env":"MYPROV_KEY"}}'`}
         </code>
         <p className="mt-1.5 text-[11px] text-graphite-500">
-          В моделях ([AI Models] → provider) указываешь "venice" или "problembo"; в модели Problembo
-          убедись, что api_id совпадает с modelId контракта (например, "waifu-studio-2.6").
+          В моделях ([AI Models] → provider) указываешь "ofox" или "problembo". id модели — точный
+          id каталога провайдера: для Ofox с префиксом ("openai/gpt-6-luna"), для Problembo как в
+          их каталоге ("waifu-studio-2.6"). Старые vibecode/venice-модели выключены миграцией
+          20261111203000_ofox_problembo_catalog.sql.
         </p>
       </div>
     </div>

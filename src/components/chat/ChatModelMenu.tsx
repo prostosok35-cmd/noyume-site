@@ -16,10 +16,8 @@ import { useLang } from '@/context/LanguageContext';
  */
 
 const PROVIDER_NAMES: Record<string, string> = {
-  vibecode: 'Vibecode',
-  venice: 'Venice',
-  openrouter: 'OpenRouter',
-  lokal: 'Lokal',
+  ofox: 'Ofox',
+  problembo: 'Problembo',
 };
 
 function providerLabel(key: string): string {

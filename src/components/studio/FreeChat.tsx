@@ -5,10 +5,10 @@ import { useYume } from '@/context/YumeContext';
 import { useAdultMode } from '@/context/AdultModeContext';
 import { MAX_MESSAGES_PER_CHAT } from '@/services/chatEngine';
 import { fetchChatModels, priceForModel, type StudioModel } from '@/services/aiModels';
-import { modelCostFor } from '@/constants/modelCosts';
 import ChatModelMenu from '@/components/chat/ChatModelMenu';
 import ChatTopUp from '@/components/chat/ChatTopUp';
 import {
+  ChatPaymentError,
   chatCompletion,
   createFreeConversation,
   deleteConversation,
@@ -39,7 +39,7 @@ function msg(role: 'user' | 'assistant', content: string): StoredChat['messages'
  */
 export default function FreeChat() {
   const { t } = useLang();
-  const { spendChat, refundChat, plan, chat } = useYume();
+  const { plan, chat, refresh } = useYume();
   const { adult } = useAdultMode();
 
   const configured = Boolean((import.meta.env.VITE_SUPABASE_URL as string | undefined));
@@ -213,12 +213,8 @@ export default function FreeChat() {
     }
     if (thinkingRef.current) return;
     setError(null);
-    // Сначала дневной бесплатный лимит тарифа, потом Y за сообщение.
-    const paid = spendChat(m.price_y, modelCostFor(m)?.usd ?? null);
-    if (!paid.ok) {
-      setError(t.chat.notEnough(paid.need));
-      return;
-    }
+    // Недельную квоту, пакет или Y списывает сам ai-proxy перед вызовом
+    // провайдера — клиент больше не может отправить сообщение бесплатно.
 
     const userMsg = msg('user', text);
     setDraft('');
@@ -238,8 +234,11 @@ export default function FreeChat() {
       );
       persist([...next, msg('assistant', answer)]);
     } catch (e) {
-      refundChat(paid);
-      setError(providerErrorMessage(e, t.chat.unknownError));
+      setError(
+        e instanceof ChatPaymentError
+          ? t.chat.notEnough(e.need)
+          : providerErrorMessage(e, t.chat.unknownError),
+      );
       // Сбой: не теряем юзер-сообщение, сохраняем его в диалог
       if (key) {
         saveFreeConversation({ messages: next.slice(-MAX_MESSAGES_PER_CHAT), modelId });
@@ -247,6 +246,8 @@ export default function FreeChat() {
       }
       setMessages(next);
     } finally {
+      // Прокси уже списал/вернул квоту — обновляем снимок кошелька.
+      void refresh();
       setThinking(false);
       thinkingRef.current = false;
     }
