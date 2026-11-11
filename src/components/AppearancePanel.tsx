@@ -253,7 +253,9 @@ export default function AppearancePanel({ open, onClose }: AppearancePanelProps)
               {SFX_THEMES.map((sfx) => (
                 <button
                   key={sfx}
-                  // Звук сразу: пользователь слышит выбор до записи в стор.
+                  // Звук играет только этот обработчик: глобальный клик молчит,
+                  // иначе старый и новый клик звучали бы одновременно.
+                  data-sfx-silent
                   onClick={() => {
                     setSfx(sfx);
                     playClick(sfx);

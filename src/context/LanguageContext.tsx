@@ -438,11 +438,12 @@ const dict = {
       active: 'Active',
       comingSoon: 'Coming soon',
       sfxTitle: 'Interface sounds (SFX)',
-      sfxHint: 'Short click sounds on top of themes and wallpapers — chosen independently.',
+      sfxHint:
+        'Key-press sound modelled on mechanical switches — silent linear, tactile or clicky. One short click per press.',
       sfxOff: 'Off',
-      sfxSoft: 'Soft',
-      sfxMech: 'Mechanical',
-      sfxArcade: 'Arcade',
+      sfxSoft: 'Silent',
+      sfxMech: 'Tactile',
+      sfxArcade: 'Clicky',
     },
     footer: {
       tagline: 'A personal anime-focused digital space.',
@@ -868,11 +869,12 @@ const dict = {
       active: 'Активна',
       comingSoon: 'Скоро',
       sfxTitle: 'Звуки интерфейса (SFX)',
-      sfxHint: 'Короткие звуки кликов поверх тем и фонов — выбираются независимо.',
+      sfxHint:
+        'Звук нажатия как у механики — тихий линейный, тактильный или щелчковый свитч. Один короткий клик на нажатие.',
       sfxOff: 'Выключено',
-      sfxSoft: 'Мягкие',
-      sfxMech: 'Механика',
-      sfxArcade: 'Аркада',
+      sfxSoft: 'Тихие',
+      sfxMech: 'Тактильные',
+      sfxArcade: 'Щелчковые',
     },
     footer: {
       tagline: 'Личное аниме-пространство.',
