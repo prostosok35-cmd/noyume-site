@@ -108,6 +108,26 @@ export const MODEL_NOTES: Record<string, ModelNote> = {
     ru: 'Мягкий свет и «дорогая» аниме-подача',
     en: 'Soft light and a premium anime look',
   },
+  'velvet-render-v5': {
+    ru: 'Фотореализм с живой кожей и светом — 3 единицы',
+    en: 'Photoreal skin and light — 3 units',
+  },
+  'studio-vision-3.8': {
+    ru: 'Новее 3.6: естественный свет и точное следование промпту',
+    en: 'Newer than 3.6: natural light and precise prompt following',
+  },
+  'openai-gpt-image-2-generate': {
+    ru: 'OpenAI Image 2.5: аккуратные детали и текст на картинке',
+    en: 'OpenAI Image 2.5: clean details and text in images',
+  },
+  'grok-imagine-image-generate': {
+    ru: 'Grok Imagine 2: фотореализм и точный текст, 1K/2K',
+    en: 'Grok Imagine 2: photorealism and accurate text, 1K/2K',
+  },
+  'framy_v2.0': {
+    ru: 'Видео из текста или кадра до 30 секунд, 1080p',
+    en: 'Text or image to video up to 30 seconds, 1080p',
+  },
   'image-gpt-v3-generate': {
     ru: 'Без цензуры: 18+ без обходов и эвфемизмов',
     en: 'Uncensored: 18+ without workarounds',

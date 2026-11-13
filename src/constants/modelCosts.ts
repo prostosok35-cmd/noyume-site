@@ -63,6 +63,10 @@ export const MODEL_COSTS: Record<string, ModelCost> = {
   'ofox:google/gemini-3.8-flash-tts': { usd: 0.005, unit: 'voice-200-chars', source: 'ofox.ai, оценка' },
 
   // ── Problembo: картинки ───────────────────────────────────────────────
+  'problembo:velvet-render-v5': { usd: 0.05, unit: 'image', source: 'problembo.com, $0.05/шт' },
+  'problembo:studio-vision-3.8': { usd: 0.04, unit: 'image', source: 'problembo.com, $0.04/шт' },
+  'problembo:openai-gpt-image-2-generate': { usd: 0.05, unit: 'image', source: 'problembo.com, $0.05/шт' },
+  'problembo:grok-imagine-image-generate': { usd: 0.04, unit: 'image', source: 'problembo.com, ориентир $0.04/шт' },
   'problembo:waifu-studio-2.6': { usd: 0.04, unit: 'image', source: 'problembo.com, $0.04/шт' },
   'problembo:xl-anime-9': { usd: 0.04, unit: 'image', source: 'problembo.com, $0.04/шт' },
   'problembo:animake-v1.1': { usd: 0.025, unit: 'image', source: 'problembo.com, $0.025/шт' },
@@ -78,6 +82,7 @@ export const MODEL_COSTS: Record<string, ModelCost> = {
   'problembo:wildclips_v4.6': { usd: 0.08, unit: 'video', source: 'problembo.com, ориентир' },
   'problembo:framy_nsfw_v1.7': { usd: 0.09, unit: 'video', source: 'problembo.com, ориентир' },
   'problembo:framy_nsfw_v1.8': { usd: 0.09, unit: 'video', source: 'problembo.com, ориентир' },
+  'problembo:framy_v2.0': { usd: 0.09, unit: 'video', source: 'problembo.com, ориентир' },
   'problembo:grok-imagine-video-1.5': { usd: 0.07, unit: 'video', source: 'problembo.com, ориентир' },
 
   // ── Problembo: музыка ─────────────────────────────────────────────────
