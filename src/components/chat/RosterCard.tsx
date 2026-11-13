@@ -1,7 +1,7 @@
 import { MessageCircle, Lock, RefreshCw } from 'lucide-react';
-import SmartImage from '@/components/SmartImage';
 import type { ChatCharacterRow } from '@/utils/admin';
 import { useLang } from '@/context/LanguageContext';
+import { CharacterCover } from './CharacterCover';
 
 /** Бейдж 18+ — единый вид во всей вкладке. */
 export function AdultBadge() {
@@ -34,16 +34,12 @@ export function RosterCard({
       onClick={() => onView(c)}
       className="group card card-hover text-left w-full overflow-hidden"
     >
-      <div className="relative h-44 w-full bg-graphite-900 border-b border-white/5 overflow-hidden">
-        <SmartImage
-          src={c.avatar_url ?? ''}
-          alt={c.name}
-          fallbackLabel={c.name}
-          className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-[1.04]"
-        />
-        {/* Мягкая подложка под текст при наведении — карточка «оживает». */}
-        <div className="absolute inset-0 bg-gradient-to-t from-graphite-950/70 via-transparent to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300" />
-      </div>
+      <CharacterCover
+        src={c.avatar_url ?? ''}
+        alt={c.name}
+        fallbackLabel={c.name}
+        className="aspect-[4/5] w-full border-b border-white/5"
+      />
       <div className="p-4">
         <div className="flex items-center gap-2">
           <h3 className="font-semibold text-white truncate">{c.name}</h3>
@@ -105,7 +101,7 @@ export function RosterEmpty({
 export function RosterSkeleton() {
   return (
     <div className="card overflow-hidden" aria-hidden="true">
-      <div className="aspect-[16/10] skeleton-pulse" />
+      <div className="aspect-[4/5] skeleton-pulse" />
       <div className="p-4">
         <div className="h-4 w-1/2 rounded skeleton-pulse" />
         <div className="h-3 w-3/4 rounded mt-2 skeleton-pulse" />

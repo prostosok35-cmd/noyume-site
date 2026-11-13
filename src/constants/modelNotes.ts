@@ -40,6 +40,10 @@ export const MODEL_NOTES: Record<string, ModelNote> = {
     ru: 'Флагман для сложных сцен и длинной памяти — 3 единицы за реплику',
     en: 'Flagship for complex scenes and long memory — 3 units per reply',
   },
+  'x-ai/grok-4.6': {
+    ru: 'Флагман xAI: сильная логика и следование персонажу — 2 единицы за реплику',
+    en: 'xAI flagship: strong reasoning and character adherence — 2 units per reply',
+  },
 
   // ── Ofox: картинки и видео ────────────────────────────────────────────
   'openai/gpt-image-2': {

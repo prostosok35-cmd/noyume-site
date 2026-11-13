@@ -1,9 +1,9 @@
 import { ArrowLeft, Lock, MessageCircle } from 'lucide-react';
 import { useLang } from '@/context/LanguageContext';
 import { useAdultMode } from '@/context/AdultModeContext';
-import SmartImage from '@/components/SmartImage';
 import type { ChatCharacterRow } from '@/utils/admin';
 import { AdultBadge } from './RosterCard';
+import { CharacterCover } from './CharacterCover';
 
 /**
  * Профиль персонажа (второй уровень вкладки): обложка, описание и
@@ -34,14 +34,12 @@ export function ProfileView({
         </button>
 
         <div className="card overflow-hidden reveal">
-          <div className="h-56 sm:h-72 w-full bg-graphite-900 border-b border-white/5">
-            <SmartImage
-              src={character.avatar_url ?? ''}
-              alt={character.name}
-              fallbackLabel={character.name}
-              className="w-full h-full object-cover"
-            />
-          </div>
+          <CharacterCover
+            src={character.avatar_url ?? ''}
+            alt={character.name}
+            fallbackLabel={character.name}
+            className="aspect-[4/5] w-full border-b border-white/5"
+          />
           <div className="p-6">
             <div className="flex items-center gap-2">
               <h1 className="font-display text-2xl font-bold text-white">{character.name}</h1>

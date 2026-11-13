@@ -43,6 +43,7 @@ export const MODEL_COSTS: Record<string, ModelCost> = {
   'ofox:volcengine/doubao-seed-character': { usd: 0.00062, unit: 'message', source: 'ofox.ai $0.177/$0.884 за 1M' },
   'ofox:deepseek/deepseek-v4.1-flash': { usd: 0.0009, unit: 'message', source: 'ofox.ai $0.30/$1.20 за 1M' },
   'ofox:minimax/minimax-m3': { usd: 0.0018, unit: 'message', source: 'ofox.ai $0.60/$2.40 за 1M' },
+  'ofox:x-ai/grok-4.6': { usd: 0.005, unit: 'message', source: 'ofox.ai $2.00/$6.00 за 1M; 1K in + 500 out' },
 
   // ── Ofox: картинки ────────────────────────────────────────────────────
   'ofox:openai/gpt-image-2': { usd: 0.053, unit: 'image', source: 'ofox.ai, medium ≈$0.053' },
