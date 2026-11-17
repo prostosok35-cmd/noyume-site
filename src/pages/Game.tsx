@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
   Coins,
+  Gamepad2,
   Loader2,
   Lock,
   MessageCircle,
@@ -10,6 +11,7 @@ import {
   Zap,
 } from 'lucide-react';
 import SmartImage from '@/components/SmartImage';
+import Arcade from '@/components/game/Arcade';
 import { useYume } from '@/context/YumeContext';
 import { useRouter } from '@/router/Router';
 import { mediaUrl } from '@/utils/media';
@@ -57,14 +59,14 @@ function lookArt(look: GameLook, character?: GameCharacter): string {
 }
 
 export default function Game() {
-  const { balance, spend, refund } = useYume();
+  const { balance, refresh } = useYume();
   const { navigate } = useRouter();
 
   const [data, setData] = useState<GameState | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
-  const [tab, setTab] = useState<'play' | 'collection'>('play');
+  const [tab, setTab] = useState<'play' | 'collection' | 'arcade'>('play');
   const [worldId, setWorldId] = useState<string>('');
   const [charId, setCharId] = useState<string>('');
 
@@ -152,6 +154,21 @@ export default function Game() {
     }
   }, [data, flush]);
 
+  /** Очки мини-игры: один серверный вызов, максимум 25 за забег. */
+  const awardMini = useCallback(async (hits: number) => {
+    const count = Math.max(0, Math.min(25, Math.floor(hits)));
+    if (count === 0) return;
+    try {
+      const out = await tapPoints(count);
+      setPoints(out.points);
+      setMultiplier(out.multiplier);
+      setBoostLevel(out.boostLevel);
+      setToast(`Мини-игра: +${count} очков`);
+    } catch {
+      setToast('Мини-игра: очки не начислились, попробуй ещё');
+    }
+  }, []);
+
   const worldCharacters = useMemo(() => {
     if (!data) return [] as GameCharacter[];
     return data.characters.filter((c) => (c.world_id ?? '') === worldId);
@@ -221,8 +238,6 @@ export default function Game() {
       setToast(`Нужно ${boost.costY} Y — пополни баланс`);
       return;
     }
-    const spendId = await spend(boost.costY, `игра: бустер ×${boost.multiplier}`);
-    if (spendId === null) return;
 
     setBusyBoost(boost.level);
     try {
@@ -230,11 +245,18 @@ export default function Game() {
       setBoostLevel(out.boostLevel);
       setMultiplier(out.multiplier);
       setToast(`Бустер активен: ×${out.multiplier}`);
-    } catch {
-      void refund(spendId, 'игра: бустер не активирован');
-      setToast('Бустер не активировался — Y вернули');
+    } catch (e) {
+      if (e instanceof GameApiError && e.status === 402) {
+        const need = Number(e.payload.need) || 0;
+        setToast(need > 0 ? `Нужно ${need} Y — пополни баланс` : 'Не хватает Y');
+      } else {
+        setToast('Бустер не активировался — Y не списаны');
+      }
     } finally {
       setBusyBoost(null);
+      // game-api списывает Y на сервере и возвращает их при сбое; баланс
+      // в шапке подтягиваем после любой попытки.
+      void refresh();
     }
   };
 
@@ -303,6 +325,7 @@ export default function Game() {
           {(
             [
               { id: 'play', label: 'Играть', icon: Sparkles },
+              { id: 'arcade', label: 'Мини-игры', icon: Gamepad2 },
               { id: 'collection', label: 'Коллекция', icon: Trophy },
             ] as const
           ).map((item) => (
@@ -581,6 +604,13 @@ export default function Game() {
               </div>
             </div>
           </>
+        ) : tab === 'arcade' ? (
+          <Arcade
+            character={character}
+            multiplier={multiplier}
+            onAward={awardMini}
+            onBack={() => setTab('play')}
+          />
         ) : (
           <Collection
             data={data}

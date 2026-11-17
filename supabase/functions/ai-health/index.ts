@@ -5,7 +5,8 @@ import { createClient } from "npm:@supabase/supabase-js@2.57.4";
  *
  * GET / POST (без ключей, либо Bearer ADMIN_PASSWORD для запуска вручную):
  *   1) читает активные модели из ai_models,
- *   2) стучится к провайдеру мини-запросом (1 токен),
+ *   2) проверяет баланс провайдера (Ofox/Problembo) и наличие модели
+ *      в каталоге — без платных генераций,
  *   3) пишет health_status ok|down + health_error + health_checked_at.
  * Раз в 3 часа дергает pg_cron (SQL ниже). Ответ: { checked, results }.
  *
@@ -130,7 +131,12 @@ async function probeModel(
           ? { ok: true, error: null }
           : { ok: false, error: `provider ${res.status}` };
       }
-      const catalog = kind === "video" ? "video-gen" : "image-gen";
+      // У редактора отдельный публичный каталог: /api/v1/ai-photo-editor.
+      const catalog = kind === "video"
+        ? "video-gen"
+        : kind === "image-edit"
+          ? "ai-photo-editor"
+          : "image-gen";
       const res = await fetch(`https://problembo.com/api/v1/${catalog}/catalog?locale=ru`, {
         signal: AbortSignal.timeout(15_000),
       });
@@ -206,6 +212,120 @@ async function probeModel(
   }
 }
 
+type BillingState = {
+  state: "ok" | "empty" | "invalid" | "unknown";
+  error: string | null;
+};
+
+/** Problembo: quote не создаёт задачу и не списывает деньги, но проверяет токен и баланс. */
+async function problemboQuote(
+  apiKey: string,
+  base: string,
+  modelId: string,
+  extra: Record<string, unknown> = {},
+): Promise<{ status: number; body: { funds?: { canSubmit?: boolean; spendableBalanceUsd?: string } } | null }> {
+  const res = await fetch(`${base}/image-gen/quote`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
+    body: JSON.stringify({
+      modelId,
+      prompt: "1girl, ping",
+      imageCount: 1,
+      aspectRatio: "SQUARE",
+      storageRegion: "global",
+      ...extra,
+    }),
+    signal: AbortSignal.timeout(15_000),
+  });
+  const body = (await res.json().catch(() => null)) as
+    | { funds?: { canSubmit?: boolean; spendableBalanceUsd?: string } }
+    | null;
+  return { status: res.status, body };
+}
+
+/**
+ * Баланс провайдера — отдельно от каталога. Каталог у Ofox публичный, поэтому
+ * наличие модели ничего не говорит о том, можно ли ей воспользоваться. Без
+ * этой проверки ai-health ставил «ok» при нулевом балансе, и пикер предлагал
+ * модели, которые гарантированно падали с 402.
+ */
+async function probeBilling(
+  creds: { apiKey: string; baseUrl: string },
+): Promise<BillingState> {
+  const base = creds.baseUrl.replace(/\/+$/, "");
+
+  // Ofox: /v1/user/balance требует ключ и отдаёт balance/is_active.
+  if (/api\.ofox\.ai/.test(base)) {
+    try {
+      const res = await fetch(`${base}/user/balance`, {
+        headers: { Authorization: `Bearer ${creds.apiKey}` },
+        signal: AbortSignal.timeout(15_000),
+      });
+      if (res.status === 401 || res.status === 403) {
+        return { state: "invalid", error: `provider ${res.status}` };
+      }
+      if (!res.ok) return { state: "unknown", error: null };
+      const body = (await res.json().catch(() => null)) as
+        | { balance?: unknown; is_active?: unknown }
+        | null;
+      if (body?.is_active === false) {
+        return { state: "invalid", error: "аккаунт провайдера неактивен" };
+      }
+      const balance = Number(body?.balance);
+      if (!Number.isFinite(balance)) return { state: "unknown", error: null };
+      if (balance <= 0) return { state: "empty", error: "баланс провайдера исчерпан" };
+      return { state: "ok", error: null };
+    } catch {
+      return { state: "unknown", error: null };
+    }
+  }
+
+  // Problembo: один бесплатный quote на провайдера. Если модель пропала из
+  // каталога, пробуем вторую; 400 по телу запроса — это не «нет баланса».
+  if (/problembo\.com/.test(base)) {
+    try {
+      let quote = await problemboQuote(creds.apiKey, base, "waifu-studio-2.6");
+      if (quote.status === 400 || quote.status === 404) {
+        quote = await problemboQuote(creds.apiKey, base, "nano-banana-2-generate", {
+          resolution: "1K",
+        });
+      }
+      if (quote.status === 401 || quote.status === 403) {
+        return { state: "invalid", error: `provider ${quote.status}` };
+      }
+      if (quote.status !== 200) return { state: "unknown", error: null };
+      const funds = quote.body?.funds;
+      if (!funds) return { state: "unknown", error: null };
+      const balance = Number(funds.spendableBalanceUsd);
+      if (funds.canSubmit === false) {
+        return { state: "empty", error: "баланс провайдера исчерпан" };
+      }
+      if (!Number.isFinite(balance)) return { state: "unknown", error: null };
+      if (balance <= 0) return { state: "empty", error: "баланс провайдера исчерпан" };
+      return { state: "ok", error: null };
+    } catch {
+      return { state: "unknown", error: null };
+    }
+  }
+
+  return { state: "unknown", error: null };
+}
+
+/** Один запрос баланса на провайдера за запуск, а не на каждую модель. */
+function billingFor(
+  cache: Map<string, Promise<BillingState>>,
+  provider: string | null,
+  creds: { apiKey: string; baseUrl: string },
+): Promise<BillingState> {
+  const key = `${provider ?? "default"}|${creds.baseUrl}`;
+  let pending = cache.get(key);
+  if (!pending) {
+    pending = probeBilling(creds);
+    cache.set(key, pending);
+  }
+  return pending;
+}
+
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response(null, { status: 200, headers: corsHeaders });
 
@@ -260,6 +380,8 @@ Deno.serve(async (req: Request) => {
   // Проверяем ТОЛЬКО активные модели и ПАРАЛЛЕЛЬНО — иначе лимит функции
   // (idle 150s) не выдерживает проверку image-моделей по очереди.
   const active = rows.filter((r) => r.active);
+  const billingCache = new Map<string, Promise<BillingState>>();
+  const providerBilling: Record<string, BillingState> = {};
   await Promise.all(
     active.map(async (r) => {
       // Каждая модель проверяется на СВОЁМ провайдере (карта AI_PROVIDERS_JSON
@@ -277,13 +399,34 @@ Deno.serve(async (req: Request) => {
           .eq("id", r.id);
         return;
       }
+      // Баланс проверяем один раз на провайдера. Нулевой баланс важнее
+      // каталога: модель есть в /models, но вызвать её всё равно нельзя.
+      const billing = await billingFor(billingCache, r.provider, creds);
+      providerBilling[r.provider ?? "default"] = billing;
+      if (billing.state === "empty" || billing.state === "invalid") {
+        const error = billing.error ??
+          (billing.state === "empty" ? "баланс провайдера исчерпан" : "ключ провайдера не принят");
+        results[r.api_id] = { status: "down", error };
+        await admin
+          .from("ai_models")
+          .update({
+            health_status: "down",
+            health_error: error,
+            health_checked_at: new Date().toISOString(),
+          })
+          .eq("id", r.id);
+        return;
+      }
+
       const probe = await probeModel(creds.apiKey, creds.baseUrl, r.kind, r.api_id);
       // Свежий флаг «баланс провайдера исчерпан» (его ставит ai-proxy на 402)
       // сильнее каталога: модель есть в /models, но сгенерировать нельзя.
       // Через 6 часов флаг устаревает — баланс могли пополнить, даём шансу.
       // Админская кнопка «Проверить сейчас» снимает флаг сразу: это ручной
       // способ разбудить модели после пополнения баланса у провайдера.
-      const billingFresh = !isAdmin &&
+      // Если баланс проверить не удалось (unknown), оставляем старую защиту:
+      // свежий флаг от ai-proxy не даёт каталогу ошибочно поднять модели.
+      const billingFresh = billing.state === "unknown" && !isAdmin &&
         r.health_error === "баланс провайдера исчерпан" &&
         Boolean(r.health_checked_at) &&
         Date.now() - new Date(r.health_checked_at!).getTime() < 6 * 60 * 60 * 1000;
@@ -302,5 +445,10 @@ Deno.serve(async (req: Request) => {
     }),
   );
 
-  return jsonResponse({ checked: Object.keys(results).length, results, at: new Date().toISOString() });
+  return jsonResponse({
+    checked: Object.keys(results).length,
+    results,
+    billing: providerBilling,
+    at: new Date().toISOString(),
+  });
 });

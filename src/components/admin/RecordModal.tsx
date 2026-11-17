@@ -1,12 +1,13 @@
 import { useState, useEffect, type ReactNode } from 'react';
-import { ImagePlus, Loader2, X } from 'lucide-react';
+import { ImagePlus, Loader2, Plus, Trash2, X } from 'lucide-react';
+import type { ProductAttribute } from '@/data/content';
 import { adminApi } from '@/utils/admin';
 import { mediaUrl } from '@/utils/media';
 
 interface Field {
   key: string;
   label: string;
-  type: 'text' | 'textarea' | 'number' | 'checkbox' | 'select' | 'image' | 'list';
+  type: 'text' | 'textarea' | 'number' | 'checkbox' | 'select' | 'image' | 'list' | 'attributes';
   options?: { value: string; label: string }[];
   placeholder?: string;
   /** Для type === 'image': к какому разделу относится файл (R2, ключ covers/...). */
@@ -51,7 +52,7 @@ export default function RecordModal({ title, fields, initial, onSave, onClose }:
         defaults[f.key] = initial[f.key];
       } else if (f.type === 'checkbox') {
         defaults[f.key] = false;
-      } else if (f.type === 'list') {
+      } else if (f.type === 'list' || f.type === 'attributes') {
         defaults[f.key] = [];
       } else if (f.type === 'number') {
         defaults[f.key] = 0;
@@ -78,6 +79,16 @@ export default function RecordModal({ title, fields, initial, onSave, onClose }:
             .split(/\n\s*\n/)
             .map((s) => s.trim())
             .filter(Boolean);
+        } else if (f.type === 'attributes') {
+          // Только заполненные пары: пустая строка в админке не должна
+          // превращаться в пустую характеристику на витрине.
+          const list = Array.isArray(val) ? (val as ProductAttribute[]) : [];
+          cleaned[f.key] = list
+            .map((item) => ({
+              label: String(item?.label ?? '').trim(),
+              value: String(item?.value ?? '').trim(),
+            }))
+            .filter((item) => item.label && item.value);
         } else if (f.type === 'number') {
           cleaned[f.key] = val === '' || val === null ? 0 : Number(val);
         } else if (f.type === 'checkbox') {
@@ -93,6 +104,20 @@ export default function RecordModal({ title, fields, initial, onSave, onClose }:
     } finally {
       setSaving(false);
     }
+  };
+
+  /** Пары характеристик: значения хранятся массивом, а не строкой. */
+  const getAttributes = (key: string): ProductAttribute[] =>
+    Array.isArray(record[key]) ? (record[key] as ProductAttribute[]) : [];
+
+  const setAttribute = (
+    key: string,
+    index: number,
+    patch: Partial<ProductAttribute>,
+  ) => {
+    const list = [...getAttributes(key)];
+    list[index] = { ...list[index], ...patch };
+    setRecord({ ...record, [key]: list });
   };
 
   return (
@@ -161,6 +186,52 @@ export default function RecordModal({ title, fields, initial, onSave, onClose }:
                       </button>
                     ) : null}
                   </div>
+                </div>
+              ) : f.type === 'attributes' ? (
+                <div className="space-y-2">
+                  {getAttributes(f.key).map((attr, idx) => (
+                    <div key={idx} className="flex items-start gap-2">
+                      <input
+                        type="text"
+                        value={attr.label}
+                        onChange={(e) => setAttribute(f.key, idx, { label: e.target.value })}
+                        placeholder="Например: Формат"
+                        className="w-2/5 px-3 py-2 rounded-lg bg-graphite-900 border border-white/10 text-white placeholder-graphite-500 focus:outline-none focus:border-yume-400/60 transition-colors text-sm"
+                      />
+                      <input
+                        type="text"
+                        value={attr.value}
+                        onChange={(e) => setAttribute(f.key, idx, { value: e.target.value })}
+                        placeholder="Например: PNG"
+                        className="min-w-0 flex-1 px-3 py-2 rounded-lg bg-graphite-900 border border-white/10 text-white placeholder-graphite-500 focus:outline-none focus:border-yume-400/60 transition-colors text-sm"
+                      />
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setRecord({
+                            ...record,
+                            [f.key]: getAttributes(f.key).filter((_, i) => i !== idx),
+                          })
+                        }
+                        className="mt-1.5 p-1.5 rounded-lg text-graphite-400 hover:text-red-300 hover:bg-white/5 transition-colors"
+                        title="Удалить характеристику"
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    </div>
+                  ))}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setRecord({
+                        ...record,
+                        [f.key]: [...getAttributes(f.key), { label: '', value: '' }],
+                      })
+                    }
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border border-white/10 text-graphite-300 hover:text-white hover:border-white/25 transition-colors"
+                  >
+                    <Plus size={13} /> Добавить характеристику
+                  </button>
                 </div>
               ) : f.type === 'list' ? (
                 <textarea                  value={Array.isArray(record[f.key]) ? (record[f.key] as unknown[]).map(String).join('\n\n') : ((record[f.key] as string) || '')}

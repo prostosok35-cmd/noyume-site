@@ -13,8 +13,9 @@ export function AdultBadge() {
 }
 
 /**
- * Карточка ленты: обложка + имя + tagline + первые строки описания.
- * Клик ведёт в профиль персонажа, а не сразу в диалог.
+ * Карточка ленты: компактная обложка + имя + tagline.
+ * Полное описание живёт в профиле — в ленте оно растягивало карточку на
+ * весь экран, особенно на телефоне. Клик ведёт в профиль, не в диалог.
  */
 export function RosterCard({
   c,
@@ -38,33 +39,32 @@ export function RosterCard({
         src={c.avatar_url ?? ''}
         alt={c.name}
         fallbackLabel={c.name}
-        className="aspect-[4/5] w-full border-b border-white/5"
+        className="aspect-square w-full border-b border-white/5"
       />
-      <div className="p-4">
-        <div className="flex items-center gap-2">
-          <h3 className="font-semibold text-white truncate">{c.name}</h3>
+      <div className="p-2.5 sm:p-3">
+        <div className="flex min-w-0 items-center gap-1.5">
+          <h3 className="min-w-0 flex-1 truncate text-sm font-semibold text-white sm:text-base">
+            {c.name}
+          </h3>
           {c.category === 'adult' && <AdultBadge />}
         </div>
-        {c.tagline && <p className="text-sm text-yume-200/80 mt-0.5 truncate">{c.tagline}</p>}
-        {c.description && <p className="text-sm text-graphite-400 mt-2 line-clamp-2">{c.description}</p>}
-        <div className="mt-3 flex items-center justify-between">
-          <span className="text-xs text-yume-300 transition-transform duration-200 group-hover:translate-x-0.5">
+        {c.tagline && (
+          <p className="mt-0.5 truncate text-[11px] text-yume-200/80 sm:text-xs">{c.tagline}</p>
+        )}
+        <div className="mt-2 flex items-center justify-between gap-1.5">
+          <span className="truncate text-[11px] text-yume-300 transition-transform duration-200 group-hover:translate-x-0.5 sm:text-xs">
             {hasConversation ? t.chat.continueChat : t.chat.viewProfile}
           </span>
-          <span className="flex items-center gap-2">
+          <span className="flex shrink-0 items-center gap-1.5 text-graphite-400">
             {hasConversation && (
-              <span
-                className="inline-flex items-center gap-1 text-[11px] text-graphite-400"
-                title={t.chat.continueChat}
-              >
-                <RefreshCw size={12} />
-                {t.chat.continueShort}
+              <span title={t.chat.continueChat} className="inline-flex items-center gap-0.5 text-[10px]">
+                <RefreshCw size={11} />
+                <span className="hidden sm:inline">{t.chat.continueShort}</span>
               </span>
             )}
             {locked && (
-              <span className="inline-flex items-center gap-1 text-xs text-red-300" title={t.chat.locked}>
+              <span className="text-red-300" title={t.chat.locked}>
                 <Lock size={12} />
-                18+
               </span>
             )}
           </span>
@@ -101,11 +101,10 @@ export function RosterEmpty({
 export function RosterSkeleton() {
   return (
     <div className="card overflow-hidden" aria-hidden="true">
-      <div className="aspect-[4/5] skeleton-pulse" />
-      <div className="p-4">
-        <div className="h-4 w-1/2 rounded skeleton-pulse" />
-        <div className="h-3 w-3/4 rounded mt-2 skeleton-pulse" />
-        <div className="h-3 w-2/3 rounded mt-2 skeleton-pulse" />
+      <div className="aspect-square skeleton-pulse" />
+      <div className="p-2.5 sm:p-3">
+        <div className="h-3.5 w-1/2 rounded skeleton-pulse" />
+        <div className="mt-2 h-2.5 w-3/4 rounded skeleton-pulse" />
       </div>
     </div>
   );
@@ -114,7 +113,7 @@ export function RosterSkeleton() {
 /** Сетка из скелетонов на время загрузки ростера. */
 export function RosterSkeletonGrid({ count = 4 }: { count?: number }) {
   return (
-    <div className="grid sm:grid-cols-2 gap-4">
+    <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 sm:gap-3 lg:grid-cols-4">
       {Array.from({ length: count }, (_, i) => (
         <div key={i} style={{ animationDelay: `${i * 120}ms` }}>
           <RosterSkeleton />

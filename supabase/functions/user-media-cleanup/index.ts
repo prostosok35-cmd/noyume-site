@@ -9,7 +9,7 @@ import { r2Delete } from "../_shared/r2.ts";
  * строки помечаются deleted_at. Ничего не авторизуем: крон дёргает её
  * напрямую, функция ничего не выдаёт наружу, кроме счётчиков.
  */
-Deno.serve(async (_req: Request) => {
+Deno.serve(async () => {
   const url = Deno.env.get("SUPABASE_URL")!;
   const key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
   const admin = createClient(url, key, { auth: { persistSession: false } });

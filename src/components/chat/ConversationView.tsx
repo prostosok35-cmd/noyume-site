@@ -1,12 +1,19 @@
-import { useEffect, useRef } from 'react';
-import { ArrowLeft, MessageCircle, Plus, Send, Sparkles, Trash2 } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import {
+  ArrowLeft,
+  Gift,
+  MessageCircle,
+  Plus,
+  Send,
+  Trash2,
+} from 'lucide-react';
 import { useLang } from '@/context/LanguageContext';
 import SmartImage from '@/components/SmartImage';
 import { AdultBadge } from './RosterCard';
 import ChatModelMenu from './ChatModelMenu';
-import ChatTopUp from './ChatTopUp';
 import type { StudioModel } from '@/services/aiModels';
 import type { PlanId } from '@/constants/economy';
+import type { ClaimState } from '@/context/YumeContext';
 import type { ConversationMeta, StoredChat } from '@/services/aiChat';
 import type { ChatCharacterRow } from '@/utils/admin';
 
@@ -33,13 +40,17 @@ export interface ConversationViewProps {
   /** Сколько 18+ моделей скрыто без взрослого режима. */
   hiddenAdult?: number;
   modelId: string;
-  /** Тариф и остаток бесплатных сообщений — для подписи цены. */
+  /** Тариф и остаток Y-бюджета чата — для подписи цены. */
   plan: PlanId;
   chatFreeLeft: number;
   chatFreeTotal: number;
   chatCostY: number;
+  /** Дневная награда: Y + доля Y-бюджета чата. */
+  claim: ClaimState;
+  onClaim: () => Promise<boolean>;
   /** Очистка диалога (есть что чистить и запрос не в полёте). */
   canClear: boolean;
+  /** Открыть подтверждение очистки. */
   onClearRequest: () => void;
   /** Модал подтверждения открыт — рисуется здесь же. */
   clearing: boolean;
@@ -51,233 +62,531 @@ export interface ConversationViewProps {
   onModel: (id: string) => void;
 }
 
+type Row =
+  | { kind: 'day'; key: string; label: string }
+  | {
+      kind: 'msg';
+      key: string;
+      message: StoredChat['messages'][number];
+      first: boolean;
+      last: boolean;
+    };
+
 /**
- * Диалог (третий уровень вкладки): шапка с персонажем, выбор модели
- * из серверного белого списка, лента сообщений, ввод со стоимостью.
+ * Диалог в стиле мессенджера: слева список чатов и ежедневная награда,
+ * справа лента с пузырями, датами и временем. Мобильная версия — один
+ * столбец с кнопкой «назад» и горизонтальным переключением чатов.
  */
 export function ConversationView(p: ConversationViewProps) {
-  const { t } = useLang();
+  const { t, lang } = useLang();
   const scrollRef = useRef<HTMLDivElement>(null);
-  // Подпись стоимости: пока есть бесплатные сообщения — показываем остаток.
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+  const [claiming, setClaiming] = useState(false);
+
+  const locale = lang === 'ru' ? 'ru-RU' : 'en-US';
+  const dayKey = (d: Date) => `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+
+  const timeOf = (iso: string): string => {
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return '';
+    return d.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' });
+  };
+
+  const conversationTime = (iso: string): string => {
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return '';
+    const now = new Date();
+    if (dayKey(d) === dayKey(now)) return timeOf(iso);
+    const yesterday = new Date(now);
+    yesterday.setDate(yesterday.getDate() - 1);
+    if (dayKey(d) === dayKey(yesterday)) return t.chat.yesterday;
+    return d.toLocaleDateString(locale, { day: '2-digit', month: '2-digit' });
+  };
+
+  const dayLabel = (iso: string): string => {
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return '';
+    const now = new Date();
+    if (dayKey(d) === dayKey(now)) return t.chat.today;
+    const yesterday = new Date(now);
+    yesterday.setDate(yesterday.getDate() - 1);
+    if (dayKey(d) === dayKey(yesterday)) return t.chat.yesterday;
+    return d.toLocaleDateString(locale, { day: 'numeric', month: 'long' });
+  };
+
+  // Группируем подряд идущие реплики одного автора и вставляем даты.
+  const rows: Row[] = [];
+  p.messages.forEach((message, i) => {
+    const current = new Date(message.at);
+    const previous = p.messages[i - 1];
+    const next = p.messages[i + 1];
+    const currentKey = Number.isNaN(current.getTime())
+      ? ''
+      : dayKey(current);
+    const previousKey = previous && !Number.isNaN(new Date(previous.at).getTime())
+      ? dayKey(new Date(previous.at))
+      : null;
+    const nextKey = next && !Number.isNaN(new Date(next.at).getTime())
+      ? dayKey(new Date(next.at))
+      : null;
+
+    if (i === 0 || (currentKey && previousKey && currentKey !== previousKey)) {
+      rows.push({
+        kind: 'day',
+        key: `day-${message.at}-${i}`,
+        label: dayLabel(message.at),
+      });
+    }
+
+    rows.push({
+      kind: 'msg',
+      key: message.id || `msg-${message.at}-${i}`,
+      message,
+      first: !previous || previous.role !== message.role || currentKey !== previousKey,
+      last: !next || next.role !== message.role || currentKey !== nextKey,
+    });
+  });
+
   const chatCost = p.chatCostY;
+  const claimLabel =
+    p.claim.nextY > 0 && p.claim.nextChatY > 0
+      ? t.yume.claimNowBoth(p.claim.nextY, p.claim.nextChatY)
+      : p.claim.nextY > 0
+        ? t.yume.claimNow(p.claim.nextY)
+        : p.claim.nextChatY > 0
+          ? t.yume.claimChatOnly(p.claim.nextChatY)
+          : t.yume.claimDone;
+
+  const handleClaim = async () => {
+    if (claiming) return;
+    setClaiming(true);
+    try {
+      await p.onClaim();
+    } finally {
+      setClaiming(false);
+    }
+  };
 
   useEffect(() => {
     if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
-  }, [p.messages, p.thinking]);
+  }, [p.messages, p.thinking, p.currentKey]);
 
-  // «Назад» закрывает открытое окно (AnyChars, часть 4): при открытом
-  // подтверждении очистки Esc закрывает окно, а не уводит из чата.
-  const { clearing, onClearCancel } = p;
+  // Поле ввода растёт под длинную реплику, но не выше 10 строк.
   useEffect(() => {
-    if (!clearing) return;
+    const el = inputRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
+  }, [p.draft]);
+
+  // Esc при открытом подтверждении очистки закрывает окно, а не уводит из чата.
+  useEffect(() => {
+    if (!p.clearing) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClearCancel();
+      if (e.key === 'Escape') p.onClearCancel();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [clearing, onClearCancel]);
+  }, [p.clearing, p.onClearCancel]);
 
   return (
-    <div className="relative z-10 px-4 sm:px-6 lg:px-8 pt-24 pb-16 min-h-screen">
-      <div className="max-w-4xl mx-auto flex flex-col h-[calc(100vh-9rem)]">
-        <div className="flex items-center gap-3 mb-4 reveal">
-          <button
-          onClick={p.clearing ? p.onClearCancel : p.onBack}
-            className="p-2 rounded-lg text-graphite-300 hover:text-white hover:bg-white/5"
-            aria-label={p.clearing ? t.chat.clearChatNo : t.chat.back}
-          >
-            <ArrowLeft size={18} />
-          </button>
-          {p.active && (
-            <div className="w-9 h-9 rounded-lg overflow-hidden border border-white/10 shrink-0">
-              <SmartImage
-                src={p.active.avatar_url ?? ''}
-                alt={p.active.name}
-                fallbackLabel={p.active.name}
-                className="w-full h-full object-cover"
-              />
-            </div>
-          )}
-          <div>
-            <h1 className="font-display text-xl font-bold text-white flex items-center gap-2">
-              {p.active.name}
-              {p.active?.category === 'adult' && <AdultBadge />}
-            </h1>
-            <p className="text-[11px] text-graphite-500">
-              {p.chatFreeLeft > 0
-                ? t.chat.freeLeft(p.chatFreeLeft, p.chatFreeTotal)
-                : t.chat.costPerMessage(chatCost)}
-            </p>
-          </div>
-          <div className="ml-auto flex items-center gap-1.5 text-yume-200 text-sm font-semibold">
-            <Sparkles size={14} className="text-yume-400" />
-            {p.balance} Y
-          </div>
-          {p.canClear && (
-            <button
-              onClick={p.onClearRequest}
-              className="p-2 rounded-lg text-graphite-400 hover:text-red-300 hover:bg-white/5"
-              title={t.chat.clearChat}
-              aria-label={t.chat.clearChat}
-            >
-              <Trash2 size={18} />
-            </button>
-          )}
-          <button
-            onClick={p.onNewChat}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border border-white/10 text-graphite-300 hover:text-white hover:border-white/25 transition-all"
-            title={t.chat.newChat}
-          >
-            <Plus size={14} />
-            <span className="hidden sm:inline">{t.chat.newChat}</span>
-          </button>
-        </div>
-
-        {/* Сайдбар диалогов этого персонажа (как в ChatGPT) */}
-        {p.conversations.length > 0 && (
-          <div className="rounded-2xl border border-white/10 bg-graphite-900/40 p-2 mb-4 reveal">
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="text-[10px] uppercase tracking-wider text-graphite-600 font-bold px-1">
-                {t.chat.chatsList}
-              </span>
-              {p.conversations.map((c) => {
-                const active = c.key === p.currentKey;
-                return (
-                  <button
-                    key={c.key}
-                    onClick={() => !active && p.onSwitch(c.key)}
-                    disabled={active}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-medium max-w-[220px] border transition-all ${
-                      active
-                        ? 'border-yume-500 bg-yume-500/15 text-yume-100'
-                        : 'border-white/10 text-graphite-300 hover:text-white hover:border-white/25'
-                    }`}
-                    title={c.title || c.lastMessage || t.chat.newChat}
-                  >
-                    <span className="block truncate">{c.title || c.lastMessage || t.chat.newChat}</span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        )}
-
-        {/* Модели — выпадающий список провайдер → модели (как в Студии) */}
-        {p.configured && (
-          <div className="rounded-2xl border border-white/10 bg-graphite-900/40 p-3 mb-4 reveal">
-            <div className="flex items-center gap-2">
-              <span className="text-xs text-graphite-400 mr-1">{t.chat.model}:</span>
-              {p.modelsError && <span className="text-xs text-amber-300">{p.modelsError}</span>}
-              <ChatModelMenu
-                models={p.models}
-                hiddenAdult={p.hiddenAdult}
-                value={p.modelId}
-                onChange={p.onModel}
-                plan={p.plan}
-                freeLeft={p.chatFreeLeft}
-                freeTotal={p.chatFreeTotal}
-              />
-            </div>
-          </div>
-        )}
-
-        <div className="rounded-2xl border border-white/10 bg-graphite-900/40 flex flex-col flex-1 min-h-0">
-          <div ref={scrollRef} className="flex-1 overflow-y-auto p-4 space-y-3">
-            {p.messages.length === 0 && (
-              <div className="h-full flex items-center justify-center text-center">
-                <div>
-                  <MessageCircle size={28} className="mx-auto mb-2 text-graphite-500" />
-                  <p className="text-sm text-graphite-500 max-w-xs">{p.active.tagline ?? t.chat.emptyState}</p>
+    <div className="relative z-10 px-2 pb-3 pt-20 sm:px-4 sm:pb-4 lg:px-6">
+      <div className="mx-auto h-[calc(100dvh-6rem)] min-h-[480px] max-w-6xl">
+        <div className="grid h-full min-h-0 overflow-hidden rounded-2xl border border-white/10 bg-graphite-950/80 shadow-2xl shadow-black/30 sm:rounded-3xl lg:grid-cols-[300px_minmax(0,1fr)]">
+          {/* Сайдбар: список чатов и ежедневная награда */}
+          <aside className="hidden min-h-0 flex-col border-r border-white/10 bg-graphite-900/70 lg:flex">
+            <div className="shrink-0 border-b border-white/5 px-4 pb-3 pt-4">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2.5">
+                  <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-yume-400/25 bg-yume-500/15 text-yume-300">
+                    <MessageCircle size={18} />
+                  </div>
+                  <div>
+                    <p className="font-display text-lg font-bold leading-none text-white">
+                      {t.chat.messengerChats}
+                    </p>
+                    <p className="mt-1 text-[10px] text-graphite-500">NoYume</p>
+                  </div>
                 </div>
-              </div>
-            )}
-            {p.messages.map((m, i) => (
-              <div
-                key={m.id}
-                className={`flex ${i >= p.messages.length - 4 ? 'msg-enter' : ''} ${
-                  m.role === 'user' ? 'justify-end' : 'justify-start'
-                }`}
-              >
-                <div
-                  className={`max-w-[80%] rounded-2xl px-4 py-2.5 text-sm leading-relaxed whitespace-pre-wrap ${
-                    m.role === 'user'
-                      ? 'rounded-br-md bg-yume-500 text-white'
-                      : 'rounded-bl-md bg-graphite-800/80 text-graphite-100 border border-white/5'
-                  }`}
+                <button
+                  onClick={p.onNewChat}
+                  className="rounded-lg p-2 text-graphite-300 transition-colors hover:bg-white/5 hover:text-white"
+                  title={t.chat.newChat}
+                  aria-label={t.chat.newChat}
                 >
-                  {m.content}
-                </div>
+                  <Plus size={18} />
+                </button>
               </div>
-            ))}
-            {p.thinking && (
-              <div className="flex justify-start msg-enter">
-                <div className="rounded-2xl rounded-bl-md bg-graphite-800/80 border border-white/5 px-4 py-3 flex items-center gap-1.5">
-                  <span className="sr-only">{t.chat.thinking}</span>
-                  {[0, 1, 2].map((i) => (
-                    <span
-                      key={i}
-                      className="typing-dot w-1.5 h-1.5 rounded-full bg-yume-300"
-                      style={{ animationDelay: `${i * 0.15}s` }}
-                    />
-                  ))}
+
+              {p.claim.ready && (
+                <button
+                  onClick={() => void handleClaim()}
+                  disabled={claiming}
+                  className="mt-3 w-full rounded-xl border border-yume-400/30 bg-yume-500/10 p-3 text-left transition-colors hover:bg-yume-500/15 disabled:opacity-60"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="flex items-center gap-1.5 text-xs font-semibold text-yume-100">
+                      <Gift size={14} /> {t.chat.dailyReward}
+                    </span>
+                    <span className="text-[10px] font-semibold text-yume-300">
+                      {t.chat.dailyClaim} →
+                    </span>
+                  </div>
+                  <p className="mt-1 text-[11px] text-graphite-300">{claimLabel}</p>
+                </button>
+              )}
+            </div>
+
+            <div className="min-h-0 flex-1 overflow-y-auto px-2 py-2">
+              <p className="px-2 pb-1.5 text-[10px] font-bold uppercase tracking-wider text-graphite-600">
+                {t.chat.chatsList}
+              </p>
+              {p.conversations.length === 0 ? (
+                <p className="px-2 py-4 text-xs text-graphite-500">{t.chat.noMessages}</p>
+              ) : (
+                p.conversations.map((c) => {
+                  const active = c.key === p.currentKey;
+                  return (
+                    <button
+                      key={c.key}
+                      onClick={() => !active && p.onSwitch(c.key)}
+                      disabled={active}
+                      className={`mb-0.5 flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left transition-colors ${
+                        active
+                          ? 'border border-yume-400/25 bg-yume-500/15'
+                          : 'border border-transparent hover:bg-white/5'
+                      }`}
+                    >
+                      <div className="h-10 w-10 shrink-0 overflow-hidden rounded-full border border-white/10">
+                        <SmartImage
+                          src={p.active.avatar_url ?? ''}
+                          alt={p.active.name}
+                          fallbackLabel={p.active.name}
+                          className="h-full w-full object-cover"
+                        />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-baseline justify-between gap-2">
+                          <span
+                            className={`truncate text-sm ${
+                              active ? 'font-semibold text-white' : 'font-medium text-graphite-200'
+                            }`}
+                          >
+                            {c.title || t.chat.newChat}
+                          </span>
+                          <span className="shrink-0 text-[10px] text-graphite-600">
+                            {conversationTime(c.updatedAt)}
+                          </span>
+                        </div>
+                        <p
+                          className={`mt-0.5 truncate text-[11px] ${
+                            active ? 'text-yume-200/70' : 'text-graphite-500'
+                          }`}
+                        >
+                          {c.lastMessage || t.chat.noMessages}
+                        </p>
+                      </div>
+                    </button>
+                  );
+                })
+              )}
+            </div>
+
+            <div className="shrink-0 border-t border-white/5 px-4 py-3">
+              <p className="text-[10px] text-graphite-400">
+                {t.chat.freeLeft(p.chatFreeLeft, p.chatFreeTotal)}
+              </p>
+              <p className="mt-1 text-[10px] text-graphite-600">{t.chat.savedOnServer}</p>
+            </div>
+          </aside>
+
+          {/* Правая часть: сам диалог */}
+          <section className="flex min-h-0 min-w-0 flex-col overflow-hidden bg-graphite-950/60">
+            <header className="flex shrink-0 items-center gap-2 border-b border-white/10 bg-graphite-900/75 px-2.5 py-2.5 backdrop-blur sm:px-4">
+              <button
+                onClick={p.onBack}
+                className="rounded-lg p-2 text-graphite-300 transition-colors hover:bg-white/5 hover:text-white lg:hidden"
+                aria-label={t.chat.back}
+              >
+                <ArrowLeft size={18} />
+              </button>
+              <div className="h-9 w-9 shrink-0 overflow-hidden rounded-full border border-white/10">
+                <SmartImage
+                  src={p.active.avatar_url ?? ''}
+                  alt={p.active.name}
+                  fallbackLabel={p.active.name}
+                  className="h-full w-full object-cover"
+                />
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="flex min-w-0 items-center gap-2">
+                  <h1 className="truncate font-display text-base font-bold text-white sm:text-lg">
+                    {p.active.name}
+                  </h1>
+                  {p.active.category === 'adult' && <AdultBadge />}
                 </div>
+                <p className="truncate text-[11px] text-graphite-400">
+                  {p.thinking ? t.chat.thinking : t.chat.aiCharacter}
+                </p>
+              </div>
+              <div className="flex shrink-0 items-center gap-1">
+                {p.canClear && (
+                  <button
+                    onClick={p.onClearRequest}
+                    className="rounded-lg p-2 text-graphite-400 transition-colors hover:bg-white/5 hover:text-red-300"
+                    title={t.chat.clearChat}
+                    aria-label={t.chat.clearChat}
+                  >
+                    <Trash2 size={17} />
+                  </button>
+                )}
+                <button
+                  onClick={p.onNewChat}
+                  className="flex items-center gap-1.5 rounded-lg border border-white/10 px-2.5 py-1.5 text-xs font-medium text-graphite-300 transition-all hover:border-white/25 hover:text-white"
+                  title={t.chat.newChat}
+                  aria-label={t.chat.newChat}
+                >
+                  <Plus size={15} />
+                  <span className="hidden md:inline">{t.chat.newChat}</span>
+                </button>
+              </div>
+            </header>
+
+            {/* Модель и остаток Y-бюджета — одной компактной строкой */}
+            <div className="flex shrink-0 items-center gap-2 border-b border-white/5 bg-graphite-900/40 px-3 py-1.5">
+              <span className="shrink-0 text-[10px] uppercase tracking-wide text-graphite-600">
+                {t.chat.model}
+              </span>
+              <div className="min-w-0">
+                <ChatModelMenu
+                  models={p.models}
+                  hiddenAdult={p.hiddenAdult}
+                  value={p.modelId}
+                  onChange={p.onModel}
+                  plan={p.plan}
+                  freeLeft={p.chatFreeLeft}
+                  freeTotal={p.chatFreeTotal}
+                />
+              </div>
+              <span className="ml-auto hidden text-[10px] text-graphite-500 sm:inline">
+                {t.chat.freeLeft(p.chatFreeLeft, p.chatFreeTotal)}
+              </span>
+            </div>
+
+            {/* На мобильном — быстрый переход между чатами */}
+            {p.conversations.length > 1 && (
+              <div className="scrollbar-hide flex shrink-0 gap-1.5 overflow-x-auto border-b border-white/5 px-3 py-1.5 lg:hidden">
+                {p.conversations.map((c, i) => {
+                  const active = c.key === p.currentKey;
+                  return (
+                    <button
+                      key={c.key}
+                      onClick={() => !active && p.onSwitch(c.key)}
+                      disabled={active}
+                      className={`shrink-0 rounded-full border px-2.5 py-1 text-[10px] font-medium transition-colors ${
+                        active
+                          ? 'border-yume-400/40 bg-yume-500/15 text-yume-100'
+                          : 'border-white/10 text-graphite-400'
+                      }`}
+                    >
+                      {c.title || `${t.chat.newChat} ${i + 1}`}
+                    </button>
+                  );
+                })}
               </div>
             )}
-          </div>
 
-          {p.error && (
-            <div className="mx-4 mb-2 rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-300 flex items-start gap-2">
-              <span className="flex-1">{p.error}</span>
+            {p.claim.ready && (
               <button
-                onClick={p.onErrorDismiss}
-                className="shrink-0 text-red-200/70 hover:text-white"
-                aria-label="×"
+                onClick={() => void handleClaim()}
+                disabled={claiming}
+                className="mx-3 mt-2 flex shrink-0 items-center justify-between gap-2 rounded-xl border border-yume-400/30 bg-yume-500/10 px-3 py-2 text-left transition-colors hover:bg-yume-500/15 disabled:opacity-60 lg:hidden"
               >
-                ×
+                <span className="flex min-w-0 items-center gap-1.5 text-[11px] font-semibold text-yume-100">
+                  <Gift size={14} />
+                  <span className="truncate">{t.chat.dailyReward}</span>
+                </span>
+                <span className="shrink-0 text-[10px] font-semibold text-yume-300">{claimLabel}</span>
               </button>
-            </div>
-          )}
+            )}
 
-          <ChatTopUp className="mx-4 mb-2" />
-
-          <div className="p-4 border-t border-white/10 flex items-center gap-2">
-            <input
-              value={p.draft}
-              onChange={(e) => p.onDraft(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') p.onSend();
-              }}
-              placeholder={t.chat.placeholder}
-              disabled={!p.configured}
-              className="flex-1 min-w-0 rounded-xl bg-graphite-800/60 border border-white/10 px-4 py-3 text-sm text-white placeholder:text-graphite-500 focus:outline-none focus:border-yume-400/40 disabled:opacity-50"
-            />
-            <button
-              onClick={p.onSend}
-              disabled={p.thinking || !p.configured}
-              className="btn-primary shrink-0 disabled:opacity-50 disabled:cursor-not-allowed"
-              title={t.chat.costPerMessage(chatCost)}
+            <div
+              ref={scrollRef}
+              className="chat-wallpaper min-h-0 flex-1 overflow-y-auto px-2.5 py-4 sm:px-6"
             >
-              <Send size={16} />
-              <span className="hidden sm:inline">
-                {p.chatFreeLeft > 0 ? t.chat.freeSend : `−${chatCost} Y`}
-              </span>
-            </button>
-          </div>
-          <div className="px-4 pb-3 text-[11px] text-graphite-600">{t.chat.systemHint}</div>
+              {p.messages.length === 0 && !p.thinking ? (
+                <div className="flex h-full flex-col items-center justify-center px-6 text-center">
+                  <div className="mb-3 h-16 w-16 overflow-hidden rounded-full border border-white/10 opacity-80">
+                    <SmartImage
+                      src={p.active.avatar_url ?? ''}
+                      alt={p.active.name}
+                      fallbackLabel={p.active.name}
+                      className="h-full w-full object-cover"
+                    />
+                  </div>
+                  <p className="max-w-sm text-sm text-graphite-400">
+                    {p.active.tagline ?? t.chat.emptyState}
+                  </p>
+                  <p className="mt-2 text-[11px] text-graphite-600">{t.chat.savedOnServer}</p>
+                </div>
+              ) : (
+                <div className="space-y-0.5">
+                  {rows.map((row) =>
+                    row.kind === 'day' ? (
+                      <div key={row.key} className="flex justify-center py-3">
+                        <span className="rounded-full border border-white/5 bg-graphite-900/80 px-2.5 py-1 text-[10px] font-medium text-graphite-500">
+                          {row.label}
+                        </span>
+                      </div>
+                    ) : (
+                      <div
+                        key={row.key}
+                        className={`flex items-end gap-2 ${
+                          row.message.role === 'user' ? 'justify-end' : 'justify-start'
+                        } ${row.last ? 'mb-2.5' : 'mb-0.5'}`}
+                      >
+                        {row.message.role === 'assistant' &&
+                          (row.first ? (
+                            <div className="mb-0.5 h-7 w-7 shrink-0 overflow-hidden rounded-full border border-white/10">
+                              <SmartImage
+                                src={p.active.avatar_url ?? ''}
+                                alt={p.active.name}
+                                fallbackLabel={p.active.name}
+                                className="h-full w-full object-cover"
+                              />
+                            </div>
+                          ) : (
+                            <div className="w-7 shrink-0" />
+                          ))}
+                        <div
+                          className={`flex max-w-[85%] flex-col sm:max-w-[75%] ${
+                            row.message.role === 'user' ? 'items-end' : 'items-start'
+                          }`}
+                        >
+                          {row.message.role === 'assistant' && row.first && (
+                            <span className="mb-1 px-1 text-[10px] font-medium text-yume-300/80">
+                              {p.active.name}
+                            </span>
+                          )}
+                          <div
+                            className={`px-3.5 py-2 text-sm leading-relaxed whitespace-pre-wrap ${
+                              row.message.role === 'user'
+                                ? 'rounded-2xl rounded-br-md bg-yume-500 text-white shadow-lg shadow-yume-500/10'
+                                : 'rounded-2xl rounded-bl-md border border-white/5 bg-graphite-800/90 text-graphite-100'
+                            } ${row.first ? '' : row.message.role === 'user' ? 'rounded-tr-md' : 'rounded-tl-md'}`}
+                          >
+                            {row.message.content}
+                            <span
+                              className={`float-right ml-3 mt-1 text-[10px] leading-none ${
+                                row.message.role === 'user'
+                                  ? 'text-white/60'
+                                  : 'text-graphite-500'
+                              }`}
+                            >
+                              {timeOf(row.message.at)}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+                    ),
+                  )}
+
+                  {p.thinking && (
+                    <div className="mb-2 flex items-end justify-start gap-2">
+                      <div className="h-7 w-7 shrink-0 overflow-hidden rounded-full border border-white/10">
+                        <SmartImage
+                          src={p.active.avatar_url ?? ''}
+                          alt={p.active.name}
+                          fallbackLabel={p.active.name}
+                          className="h-full w-full object-cover"
+                        />
+                      </div>
+                      <div className="flex items-center gap-1.5 rounded-2xl rounded-bl-md border border-white/5 bg-graphite-800/90 px-4 py-3">
+                        <span className="sr-only">{t.chat.thinking}</span>
+                        {[0, 1, 2].map((i) => (
+                          <span
+                            key={i}
+                            className="typing-dot h-1.5 w-1.5 rounded-full bg-yume-300"
+                            style={{ animationDelay: `${i * 0.15}s` }}
+                          />
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {p.error && (
+              <div className="mx-3 mb-1 flex items-start gap-2 rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-300">
+                <span className="flex-1">{p.error}</span>
+                <button
+                  onClick={p.onErrorDismiss}
+                  className="shrink-0 text-red-200/70 hover:text-white"
+                  aria-label="×"
+                >
+                  ×
+                </button>
+              </div>
+            )}
+
+            <div className="shrink-0 border-t border-white/10 bg-graphite-900/80 px-2.5 py-2.5 sm:px-4">
+              <div className="flex items-end gap-2 rounded-2xl border border-white/10 bg-graphite-800/60 p-1.5 transition-colors focus-within:border-yume-400/40">
+                <textarea
+                  ref={inputRef}
+                  rows={1}
+                  value={p.draft}
+                  onChange={(e) => p.onDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    // Enter — отправить, Shift+Enter — перенос строки. Во время
+                    // ввода через IME (китайская/японская раскладка) Enter не шлёт.
+                    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                      e.preventDefault();
+                      p.onSend();
+                    }
+                  }}
+                  placeholder={t.chat.placeholder}
+                  disabled={!p.configured}
+                  className="min-w-0 flex-1 resize-none rounded-xl bg-transparent px-2.5 py-2 text-sm leading-relaxed text-white placeholder:text-graphite-500 focus:outline-none disabled:opacity-50"
+                />
+                <button
+                  onClick={p.onSend}
+                  disabled={p.thinking || !p.configured}
+                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-yume-500 text-white shadow-lg shadow-yume-500/20 transition-all hover:bg-yume-400 active:scale-95 disabled:cursor-not-allowed disabled:opacity-40"
+                  title={
+                    p.chatFreeLeft > 0
+                      ? `${t.chat.freeSend} · ${p.chatFreeLeft}/${p.chatFreeTotal} Y`
+                      : t.chat.costPerMessage(chatCost)
+                  }
+                  aria-label={t.chat.freeSend}
+                >
+                  <Send size={17} />
+                </button>
+              </div>
+              <div className="mt-1 flex items-center justify-between gap-3 px-1 text-[10px] text-graphite-600">
+                <span className="truncate">{t.chat.systemHint}</span>
+                <span className="shrink-0 font-medium text-graphite-500">
+                  {p.chatFreeLeft > 0
+                    ? `${t.chat.freeSend} · ${p.chatFreeLeft}/${p.chatFreeTotal}`
+                    : `−${chatCost} Y`}
+                </span>
+              </div>
+            </div>
+          </section>
         </div>
       </div>
 
       {p.clearing && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
-          <div className="w-full max-w-sm card p-6">
-            <p className="text-graphite-200 mb-4">{t.chat.clearChatConfirm}</p>
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-sm rounded-2xl border border-white/10 bg-graphite-900 p-6">
+            <p className="mb-4 text-graphite-200">{t.chat.clearChatConfirm}</p>
             <div className="flex gap-3">
               <button onClick={p.onClearCancel} className="btn-outline flex-1">
                 {t.chat.clearChatNo}
               </button>
               <button
                 onClick={p.onClearConfirm}
-                className="flex-1 inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl border border-red-500/40 bg-red-500/20 text-sm font-medium text-red-200 hover:bg-red-500/30 hover:text-white active:scale-95 transition-all"
+                className="flex-1 inline-flex items-center justify-center gap-2 rounded-xl border border-red-500/40 bg-red-500/20 px-5 py-2.5 text-sm font-medium text-red-200 transition-all hover:bg-red-500/30 hover:text-white active:scale-95"
               >
                 {t.chat.clearChatYes}
               </button>

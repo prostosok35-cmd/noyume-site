@@ -23,7 +23,9 @@ const productFields = [
       { value: '4k', label: '4K' },
     ],
   },
+  { key: 'attributes', label: 'Characteristics (shown on the product page)', type: 'attributes' as const },
   { key: 'is_collection', label: 'Is Collection (includes other products)', type: 'checkbox' as const },
+  { key: 'is_adult', label: '18+ (скрывать превью без взрослого режима)', type: 'checkbox' as const },
   { key: 'is_active', label: 'Active', type: 'checkbox' as const },
   { key: 'sort_order', label: 'Sort Order', type: 'number' as const },
 ];
@@ -134,6 +136,9 @@ export default function ProductsSection({ character }: ProductsSectionProps) {
                   <StatusBadge active={product.is_active} />
                   {product.is_collection && (
                     <span className="badge bg-yume-500/20 text-yume-300">Collection</span>
+                  )}
+                  {product.is_adult && (
+                    <span className="badge bg-red-500/20 text-red-300">18+</span>
                   )}
                   <span className="badge bg-graphite-700 text-graphite-300">
                     {product.delivery_quality.toUpperCase()}

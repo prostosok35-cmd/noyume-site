@@ -7,7 +7,7 @@
 
 import supabaseClient from '@/utils/supabase';
 import { getDeviceKey } from '@/services/chatStore';
-import { priceFor, type PlanId } from '@/constants/economy';
+import { isModelAllowed, priceFor, type PlanId } from '@/constants/economy';
 import { modelCostFor } from '@/constants/modelCosts';
 
 const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL as string | undefined;
@@ -51,6 +51,11 @@ export function visibleStudioModels(
 
 export function studioModelLabel(m: StudioModel): string {
   return m.display_label || m.api_id;
+}
+
+/** Модель чата видна пользователю: 18+ только во взрослом режиме, платный tier — по подписке. */
+export function isChatModelAvailable(m: StudioModel, plan: PlanId, adult: boolean): boolean {
+  return (m.rating === 'sfw' || adult) && isModelAllowed(m.tier, plan);
 }
 
 /**
@@ -110,6 +115,23 @@ function proxyUrl(): string {
   return `${SUPABASE_URL.replace(/\/+$/, '')}/functions/v1/ai-proxy`;
 }
 
+/** Списание не прошло: показываем «не хватает N Y», а не общий сбой. */
+export class ProxyPaymentError extends Error {
+  readonly need: number;
+
+  constructor(message: string, need: number) {
+    super(message);
+    this.name = 'ProxyPaymentError';
+    this.need = need;
+  }
+}
+
+/** ai-proxy списывает Y сам и присылает свежий снимок в том же ответе. */
+function publishWallet(wallet: unknown): void {
+  if (!wallet || typeof wallet !== 'object' || typeof window === 'undefined') return;
+  window.dispatchEvent(new CustomEvent('yume:wallet', { detail: wallet }));
+}
+
 async function proxyPost(payload: Record<string, unknown>): Promise<Record<string, unknown>> {
   let res: Response;
   try {
@@ -118,7 +140,18 @@ async function proxyPost(payload: Record<string, unknown>): Promise<Record<strin
     throw new Error('Прокси недоступен: сеть или CORS.');
   }
   const body = (await res.json().catch(() => null)) as Record<string, unknown> | null;
-  if (!res.ok) throw new Error(body?.error ? String(body.error) : `Прокси вернул ${res.status}`);
+  // Даже у ошибки может быть снимок кошелька (возврат при сбое) — применяем
+  // его сразу, чтобы баланс в шапке не жил старой жизнью.
+  if (body?.wallet) publishWallet(body.wallet);
+  if (!res.ok) {
+    if (res.status === 402) {
+      throw new ProxyPaymentError(
+        body?.error ? String(body.error) : 'Не хватает Y — пополни баланс.',
+        Number(body?.need) || 0,
+      );
+    }
+    throw new Error(body?.error ? String(body.error) : `Прокси вернул ${res.status}`);
+  }
   return body ?? {};
 }
 
@@ -159,6 +192,28 @@ export async function generateImageViaProxy(
   size: string,
 ): Promise<string> {
   const out = await proxyPost({ kind: 'image', modelId: model.api_id, prompt, size });
+  const url = out.url;
+  if (typeof url !== 'string' || !url) throw new Error('Провайдер не вернул картинку.');
+  return url;
+}
+
+/**
+ * Правка картинки по референсу. referenceUrl — публичный URL или data-URI:
+ * data-URI прокси сам загружает в File Store Problembo и подставляет fileId.
+ */
+export async function generateImageEditViaProxy(
+  model: StudioModel,
+  prompt: string,
+  referenceUrl: string,
+  style?: string,
+): Promise<string> {
+  const out = await proxyPost({
+    kind: 'image-edit',
+    modelId: model.api_id,
+    prompt,
+    referenceUrl,
+    ...(style ? { style } : {}),
+  });
   const url = out.url;
   if (typeof url !== 'string' || !url) throw new Error('Провайдер не вернул картинку.');
   return url;

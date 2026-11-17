@@ -4,16 +4,13 @@ import { X, Coins } from 'lucide-react';
 import { useYume } from '@/context/YumeContext';
 import { useLang } from '@/context/LanguageContext';
 import {
-  CHAT_PACKS,
   PLANS,
   PLAN_ORDER,
   Y_PACKS,
-  chatPackPrice,
   packDiscountPercent,
   packPriceFor,
   planPrice,
   pricePerYFor,
-  type ChatPack,
   type PlanId,
   type PlanPeriod,
 } from '@/constants/economy';
@@ -29,31 +26,22 @@ interface YumePanelProps {
  * при скролле включается backdrop-blur — backdrop-filter создаёт containing
  * block для position:fixed, и панель обрезалась по высоте навбара.
  * Награда ежедневная: каждый день человек забирает дневную долю недельного
- * пакета Y (иначе пакет забирался один раз в неделю и не удерживал). Недельная
- * квота сообщений начисляется сама, открывается по дням и сгорает в понедельник;
- * здесь же — покупка пакетов сообщений в запас.
+ * пакета Y и дневную долю Y-бюджета чата (пропущенный день не переносится).
+ * Остаток недели сгорает в понедельник. Пакетов сообщений больше нет:
+ * сверх бюджета реплика оплачивается Y по цене выбранной модели.
  */
 export default function YumePanel({ open, onClose }: YumePanelProps) {
-  const { balance, claim, claimBonus, history, plan, setPlan, chat, buyChatMessages } =
-    useYume();
+  const { balance, claim, claimBonus, history, plan, setPlan, chat } = useYume();
   const { t } = useLang();
   const [period, setPeriod] = useState<PlanPeriod>('month');
-  const [buyNote, setBuyNote] = useState<string | null>(null);
-  const [buyError, setBuyError] = useState<string | null>(null);
+  const [claimNote, setClaimNote] = useState<string | null>(null);
 
-  const buyMessages = async (pack: ChatPack) => {
-    // Размер и цену пака проверяет сервер по его id — клиентские числа не
-    // участвуют, иначе пакет можно было бы «купить» за 1 Y.
-    const res = await buyChatMessages(pack.id);
-    if (!res.ok) {
-      setBuyNote(null);
-      setBuyError(
-        res.error === 'network' ? t.chat.unknownError : t.yume.chatBuyFailed(res.need),
-      );
-      return;
+  const claimDaily = async () => {
+    const nextY = claim.nextY;
+    const nextChatY = claim.nextChatY;
+    if (await claimBonus()) {
+      setClaimNote(t.yume.claimSuccess(nextY, nextChatY));
     }
-    setBuyError(null);
-    setBuyNote(t.yume.chatBought(pack.messages));
   };
 
   // Потолок заработанных Y по тарифам — это и есть стимул взять тариф выше.
@@ -125,7 +113,7 @@ export default function YumePanel({ open, onClose }: YumePanelProps) {
             </p>
           </div>
 
-          {/* Что осталось в чате: недельная квота, купленное, потолок Y */}
+          {/* Что осталось в чате: недельный Y-бюджет, купленное, потолок Y */}
           <section>
             <h3 className="text-sm font-semibold text-graphite-200 mb-1">{t.yume.chatTitle}</h3>
             <div className="rounded-xl border border-white/10 bg-graphite-800/40 p-3 space-y-2.5">
@@ -190,34 +178,7 @@ export default function YumePanel({ open, onClose }: YumePanelProps) {
             </div>
           </section>
 
-          {/* Покупка сообщений: пакеты ложатся в запас и не сгорают */}
-          <section>
-            <h3 className="text-sm font-semibold text-graphite-200 mb-1">
-              {t.yume.chatBuyTitle}
-            </h3>
-            <p className="text-xs text-graphite-500 mb-3">{t.yume.chatBuySub}</p>
-            <div className="grid grid-cols-2 gap-2">
-              {CHAT_PACKS.map((pack) => {
-                const cost = chatPackPrice(pack, plan);
-                const affordable = balance >= cost;
-                return (
-                  <button
-                    key={pack.id}
-                    onClick={() => void buyMessages(pack)}
-                    disabled={!affordable}
-                    title={affordable ? undefined : t.chat.notEnough(cost - balance)}
-                    className="px-3 py-2.5 rounded-xl text-xs font-semibold border border-yume-400/30 bg-graphite-800/40 text-yume-100 hover:bg-yume-500/15 active:scale-95 transition-all disabled:opacity-40 disabled:cursor-not-allowed"
-                  >
-                    {t.chat.buyPack(pack.messages, cost)}
-                  </button>
-                );
-              })}
-            </div>
-            {buyNote && <p className="mt-2 text-[11px] text-emerald-300">{buyNote}</p>}
-            {buyError && <p className="mt-2 text-[11px] text-red-300">{buyError}</p>}
-          </section>
-
-          {/* Недельный пакет: забирается раз в 7 дней */}
+          {/* Ежедневная награда: Y и дневная доля бюджета чата */}
           <section>
             <h3 className="text-sm font-semibold text-graphite-200 mb-1">
               {t.yume.packTitle}
@@ -226,28 +187,34 @@ export default function YumePanel({ open, onClose }: YumePanelProps) {
 
             <div className="rounded-xl border border-yume-400/25 bg-yume-500/10 p-4">
               <p className="text-sm font-semibold text-white">
-                {t.yume.packLine(claim.dailyY, claim.nextMessages)}
+                {t.yume.packLine(claim.dailyY, claim.dailyChatY)}
               </p>
               <p className="text-[11px] text-graphite-400 mt-1">{t.yume.packAuto}</p>
 
               <div className="mt-3">
                 {claim.ready ? (
                   <button
-                    onClick={() => void claimBonus()}
-                    disabled={claim.nextY === 0}
-                    className="w-full px-4 py-2.5 rounded-xl text-sm font-semibold bg-yume-500 text-white hover:bg-yume-400 active:scale-95 transition-all disabled:opacity-40 disabled:cursor-not-allowed"
+                    onClick={() => void claimDaily()}
+                    className="w-full px-4 py-2.5 rounded-xl text-sm font-semibold bg-yume-500 text-white hover:bg-yume-400 active:scale-95 transition-all"
                   >
-                    {claim.nextY > 0 ? t.yume.claimNow(claim.nextY) : t.yume.claimBlocked}
+                    {claim.nextY > 0 && claim.nextChatY > 0
+                      ? t.yume.claimNowBoth(claim.nextY, claim.nextChatY)
+                      : claim.nextY > 0
+                        ? t.yume.claimNow(claim.nextY)
+                        : t.yume.claimChatOnly(claim.nextChatY)}
                   </button>
                 ) : (
                   <p className="w-full px-4 py-2.5 rounded-xl text-sm font-medium border border-white/10 text-graphite-400 text-center">
-                    {t.settings.rewardWait()}
+                    {claim.claimedToday ? t.yume.claimDone : t.settings.rewardWait()}
                   </p>
                 )}
-                {claim.ready && claim.nextY === 0 && (
+                {claim.ready && claim.nextY === 0 && claim.nextChatY > 0 && (
                   <p className="text-[11px] text-amber-300/90 mt-2 text-center">
                     {t.yume.claimStalled(chat.earnedYCap)}
                   </p>
+                )}
+                {claimNote && (
+                  <p className="text-[11px] text-emerald-300 mt-2 text-center">{claimNote}</p>
                 )}
               </div>
             </div>
@@ -310,7 +277,7 @@ export default function YumePanel({ open, onClose }: YumePanelProps) {
             <p className="text-[11px] text-graphite-600 mt-2">{t.yPacks.soon}</p>
           </section>
 
-          {/* Подписка: пропуск к классу моделей, квота чата и скидка на паки. */}
+          {/* Подписка: пропуск к классу моделей, Y-бюджет чата и скидка на паки. */}
           <section>
             <h3 className="text-sm font-semibold text-graphite-200 mb-1">{t.plans.title}</h3>
             <p className="text-xs text-graphite-500 mb-3">{t.plans.sub}</p>
@@ -428,9 +395,8 @@ export default function YumePanel({ open, onClose }: YumePanelProps) {
 export const THEME_SWATCH: Record<string, string> = {
   modern:
     'radial-gradient(ellipse at 30% 20%, rgba(124,77,255,0.45) 0%, transparent 60%), linear-gradient(180deg, #131318 0%, #0d0d11 100%)',
-  'windows-xp':
-    'radial-gradient(ellipse at 50% 100%, rgba(126,180,84,0.55) 0%, transparent 65%), linear-gradient(180deg, #3a6ea5 0%, #245edb 100%)',
-  y2k: 'linear-gradient(135deg, #b8b8ff 0%, palevioletred 35%, #9ff8ef 70%, #ffd6ff 100%)',
+  'windows-xp': "url('/wallpapers/theme-xp-bliss.svg') center / cover no-repeat",
+  y2k: "url('/wallpapers/theme-y2k-chrome.svg') center / cover no-repeat",
   'frutiger-aero':
     'radial-gradient(ellipse at 50% 20%, rgba(160,255,245,0.6) 0%, transparent 60%), linear-gradient(180deg, #00b0e8 0%, #8ee08a 100%)',
 };

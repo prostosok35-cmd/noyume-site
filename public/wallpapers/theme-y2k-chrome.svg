@@ -1,0 +1,100 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1920 1080" preserveAspectRatio="xMidYMid slice">
+  <!-- Обои темы Y2K: жидкий хром, радужные блики, пузыри и звёзды-искры.
+       Стиль 2000-х — глянец и металл, а не просто циановая палитра. -->
+  <defs>
+    <linearGradient id="base" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0a1024"/>
+      <stop offset="0.5" stop-color="#141a33"/>
+      <stop offset="1" stop-color="#06070f"/>
+    </linearGradient>
+    <radialGradient id="aurora1" cx="50%" cy="50%">
+      <stop offset="0" stop-color="#5ef0ff" stop-opacity="0.75"/>
+      <stop offset="0.55" stop-color="#2f7bff" stop-opacity="0.26"/>
+      <stop offset="1" stop-color="#2f7bff" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="aurora2" cx="50%" cy="50%">
+      <stop offset="0" stop-color="#ff5ad1" stop-opacity="0.68"/>
+      <stop offset="0.55" stop-color="#9a4dff" stop-opacity="0.28"/>
+      <stop offset="1" stop-color="#9a4dff" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="aurora3" cx="50%" cy="50%">
+      <stop offset="0" stop-color="#c9ff6a" stop-opacity="0.34"/>
+      <stop offset="1" stop-color="#c9ff6a" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="chrome" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.9"/>
+      <stop offset="0.18" stop-color="#9fe9ff" stop-opacity="0.65"/>
+      <stop offset="0.38" stop-color="#4c5f7a" stop-opacity="0.35"/>
+      <stop offset="0.52" stop-color="#ffffff" stop-opacity="0.85"/>
+      <stop offset="0.7" stop-color="#7d6bff" stop-opacity="0.5"/>
+      <stop offset="0.86" stop-color="#ff9ae6" stop-opacity="0.55"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0.8"/>
+    </linearGradient>
+    <linearGradient id="ring" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#eaffff" stop-opacity="0.9"/>
+      <stop offset="0.45" stop-color="#4cc9ff" stop-opacity="0.35"/>
+      <stop offset="0.7" stop-color="#ff6fe0" stop-opacity="0.5"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0.75"/>
+    </linearGradient>
+    <filter id="blur60" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="70"/>
+    </filter>
+    <filter id="blur18" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="18"/>
+    </filter>
+    <filter id="glow" x="-60%" y="-60%" width="220%" height="220%">
+      <feGaussianBlur stdDeviation="6" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+  </defs>
+
+  <rect width="1920" height="1080" fill="url(#base)"/>
+
+  <!-- Радужные пятна -->
+  <g filter="url(#blur60)">
+    <ellipse cx="380" cy="240" rx="520" ry="330" fill="url(#aurora1)"/>
+    <ellipse cx="1480" cy="760" rx="560" ry="360" fill="url(#aurora2)"/>
+    <ellipse cx="1180" cy="180" rx="420" ry="240" fill="url(#aurora3)"/>
+  </g>
+
+  <!-- Жидкий хром: бликующие волны -->
+  <g filter="url(#blur18)" fill="none">
+    <path d="M-100 780 C 300 620 520 900 900 760 C 1280 620 1520 880 2020 700"
+          stroke="url(#chrome)" stroke-width="120" stroke-opacity="0.46"/>
+    <path d="M-100 900 C 320 760 560 1000 940 870 C 1320 740 1560 980 2020 820"
+          stroke="url(#chrome)" stroke-width="70" stroke-opacity="0.38"/>
+  </g>
+
+  <!-- Крупные глянцевые пузыри -->
+  <g>
+    <circle cx="1500" cy="270" r="180" fill="url(#ring)" opacity="0.16"/>
+    <circle cx="1500" cy="270" r="180" fill="none" stroke="url(#ring)" stroke-width="2" opacity="0.55"/>
+    <ellipse cx="1440" cy="200" rx="60" ry="34" fill="#ffffff" opacity="0.28" filter="url(#blur18)"/>
+
+    <circle cx="300" cy="860" r="120" fill="url(#ring)" opacity="0.12"/>
+    <circle cx="300" cy="860" r="120" fill="none" stroke="url(#ring)" stroke-width="1.6" opacity="0.45"/>
+    <ellipse cx="262" cy="812" rx="40" ry="22" fill="#ffffff" opacity="0.22" filter="url(#blur18)"/>
+
+    <circle cx="1080" cy="960" r="70" fill="none" stroke="url(#ring)" stroke-width="1.4" opacity="0.4"/>
+    <circle cx="760" cy="220" r="44" fill="none" stroke="url(#ring)" stroke-width="1.2" opacity="0.45"/>
+  </g>
+
+  <!-- Звёзды-искры -->
+  <g fill="#eaffff" filter="url(#glow)">
+    <path d="M1180 420 l10 34 34 10 -34 10 -10 34 -10 -34 -34 -10 34 -10z" opacity="0.85"/>
+    <path d="M620 640 l7 22 22 7 -22 7 -7 22 -7 -22 -22 -7 22 -7z" opacity="0.7"/>
+    <path d="M1660 900 l8 26 26 8 -26 8 -8 26 -8 -26 -26 -8 26 -8z" opacity="0.6"/>
+    <path d="M240 380 l6 18 18 6 -18 6 -6 18 -6 -18 -18 -6 18 -6z" opacity="0.55"/>
+  </g>
+
+  <!-- Мелкая пыль -->
+  <g fill="#ffffff" opacity="0.5">
+    <circle cx="420" cy="520" r="1.6"/><circle cx="540" cy="300" r="1.2"/>
+    <circle cx="880" cy="500" r="1.8"/><circle cx="980" cy="700" r="1.3"/>
+    <circle cx="1300" cy="560" r="1.5"/><circle cx="1720" cy="440" r="1.4"/>
+    <circle cx="160" cy="660" r="1.2"/><circle cx="760" cy="880" r="1.6"/>
+  </g>
+
+  <!-- Затемнение под интерфейс (лкакое: сцена должна читаться как хром) -->
+  <rect width="1920" height="1080" fill="#04060f" opacity="0.16"/>
+</svg>

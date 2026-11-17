@@ -1,0 +1,316 @@
+import "jsr:@supabase/functions-js/edge-runtime.d.ts";
+import { createClient } from "npm:@supabase/supabase-js@2.57.4";
+import { r2Delete, r2Put } from "../_shared/r2.ts";
+
+/**
+ * Временные файлы Студии (user_files + R2 user-uploads).
+ *
+ * Раньше загрузка шла через admin-api и требовала ADMIN_PASSWORD, поэтому
+ * обычный пользователь после оплаченной генерации получал «Не
+ * аутентифицирован». Здесь владелец — x-device-key, как в чате и кошельке;
+ * device_key из тела больше не принимается. Файл живёт TTL 7 дней и
+ * удаляется cron-функцией user-media-cleanup.
+ *
+ * POST { action: "upload" | "list" | "delete", ... }:
+ *   upload — fileName?, contentType, dataBase64, prompt?, modelLabel?,
+ *            chargedY?, ttlDays? → строка user_files без storage_path;
+ *   list   — свои неистёкшие файлы;
+ *   delete — { fileId } свою строку и объект R2.
+ */
+
+const corsHeaders = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers":
+    "authorization, x-client-info, apikey, content-type, x-device-key",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+};
+
+const DEVICE_KEY_RE = /^[A-Za-z0-9_-]{8,128}$/;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const ALLOWED_TYPES = new Set([
+  "image/png",
+  "image/jpeg",
+  "image/webp",
+  "image/gif",
+  "video/mp4",
+  "audio/mpeg",
+  "audio/wav",
+]);
+const MAX_BYTES = 20 * 1024 * 1024;
+/** Дневные потолки: устройство, IP и весь проект — чтобы R2 не стал складом. */
+const MAX_FILES_PER_DAY = 40;
+const MAX_BYTES_PER_DAY = 300 * 1024 * 1024;
+const MAX_FILES_PER_IP_DAY = 100;
+const MAX_BYTES_PER_IP_DAY = 600 * 1024 * 1024;
+const MAX_FILES_GLOBAL_DAY = 1000;
+const MAX_BYTES_GLOBAL_DAY = 5 * 1024 * 1024 * 1024;
+const SAFE_COLUMNS =
+  "id, kind, mime_type, size_bytes, prompt, model_label, charged_y, created_at, expires_at";
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { ...corsHeaders, "Content-Type": "application/json" },
+  });
+}
+
+function errorResponse(message: string, status = 400): Response {
+  return jsonResponse({ error: message }, status);
+}
+
+function allowedOrigins(): string[] {
+  return (Deno.env.get("ALLOWED_ORIGINS") ?? "")
+    .split(",")
+    .map((s) => s.trim().replace(/\/+$/, ""))
+    .filter(Boolean);
+}
+
+function hostOf(value: string): string | null {
+  try {
+    return new URL(value).host.toLowerCase();
+  } catch {
+    return null;
+  }
+}
+
+function calledFromSite(req: Request): boolean {
+  const source = req.headers.get("origin") ?? req.headers.get("referer") ?? "";
+  if (!source) return false;
+  const host = hostOf(source);
+  if (!host) return false;
+  const hostname = host.split(":")[0];
+  if (hostname === "localhost" || hostname === "127.0.0.1" || hostname === "0.0.0.0") {
+    return true;
+  }
+  const allow = allowedOrigins();
+  if (allow.length === 0) return true;
+  if (allow.includes("*")) return true;
+  return allow.some((entry) => {
+    const entryHost = hostOf(entry) ?? entry.toLowerCase();
+    return entryHost === host || entryHost === hostname;
+  });
+}
+
+function deviceOf(req: Request): string | null {
+  const device = (req.headers.get("x-device-key") ?? "").trim();
+  return DEVICE_KEY_RE.test(device) ? device : null;
+}
+
+/** IP вызывающего; Supabase/Cloudflare перезаписывают эти заголовки снаружи. */
+function clientIp(req: Request): string {
+  const cf = req.headers.get("cf-connecting-ip")?.trim();
+  if (cf) return cf;
+  const forwarded = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim();
+  if (forwarded) return forwarded;
+  return req.headers.get("x-real-ip")?.trim() || "";
+}
+
+function kindOf(contentType: string): "image" | "video" | "audio" {
+  if (contentType.startsWith("image/")) return "image";
+  if (contentType.startsWith("video/")) return "video";
+  return "audio";
+}
+
+function extOf(contentType: string): string {
+  if (contentType === "image/png") return ".png";
+  if (contentType === "image/jpeg") return ".jpg";
+  if (contentType === "image/webp") return ".webp";
+  if (contentType === "image/gif") return ".gif";
+  if (contentType === "video/mp4") return ".mp4";
+  if (contentType === "audio/mpeg") return ".mp3";
+  if (contentType === "audio/wav") return ".wav";
+  return ".bin";
+}
+
+function decodeBase64(input: string): Uint8Array {
+  const raw = input.includes(",") ? input.split(",")[1] : input;
+  const binary = atob(raw);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return bytes;
+}
+
+Deno.serve(async (req: Request) => {
+  if (!calledFromSite(req)) {
+    return errorResponse("Файлы доступны только со страниц сайта.", 403);
+  }
+  if (req.method === "OPTIONS") {
+    return new Response(null, { status: 200, headers: corsHeaders });
+  }
+  if (req.method !== "POST") return errorResponse("Method not allowed", 405);
+
+  const device = deviceOf(req);
+  if (!device) return errorResponse("Нужен заголовок x-device-key.", 400);
+
+  const admin = createClient(
+    Deno.env.get("SUPABASE_URL")!,
+    Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
+    { auth: { persistSession: false } },
+  );
+
+  try {
+    const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+    const action = typeof body.action === "string" ? body.action : "";
+
+    if (action === "list") {
+      const { data, error } = await admin
+        .from("user_files")
+        .select(SAFE_COLUMNS)
+        .eq("device_key", device)
+        .is("deleted_at", null)
+        .order("created_at", { ascending: false })
+        .limit(100);
+      if (error) return errorResponse(error.message, 500);
+      return jsonResponse(data ?? []);
+    }
+
+    if (action === "delete") {
+      const fileId = typeof body.fileId === "string" ? body.fileId : "";
+      if (!UUID_RE.test(fileId)) return errorResponse("Некорректный fileId", 400);
+      const { data: rec, error: findError } = await admin
+        .from("user_files")
+        .select("id, storage_path")
+        .eq("device_key", device)
+        .eq("id", fileId)
+        .maybeSingle();
+      if (findError) return errorResponse(findError.message, 500);
+      if (!rec) return errorResponse("Файл не найден", 404);
+      try {
+        await r2Delete(rec.storage_path);
+      } catch {
+        /* объекта может уже не быть — строку всё равно убираем */
+      }
+      const { error } = await admin
+        .from("user_files")
+        .delete()
+        .eq("device_key", device)
+        .eq("id", fileId);
+      if (error) return errorResponse(error.message, 500);
+      return jsonResponse({ success: true });
+    }
+
+    if (action !== "upload") {
+      return errorResponse("Неизвестное действие", 400);
+    }
+
+    const contentType = typeof body.contentType === "string" ? body.contentType : "";
+    const dataBase64 = typeof body.dataBase64 === "string" ? body.dataBase64 : "";
+    if (!contentType || !dataBase64) {
+      return errorResponse("Нужны contentType и dataBase64", 400);
+    }
+    if (!ALLOWED_TYPES.has(contentType)) {
+      return errorResponse("Только PNG/JPEG/WebP/GIF/MP4/MP3/WAV", 400);
+    }
+
+    let bytes: Uint8Array;
+    try {
+      bytes = decodeBase64(dataBase64);
+    } catch {
+      return errorResponse("Некорректный base64", 400);
+    }
+    if (bytes.byteLength === 0) return errorResponse("Пустой файл", 400);
+    if (bytes.byteLength > MAX_BYTES) {
+      return errorResponse("Файл больше 20 МБ", 400);
+    }
+
+    const ip = clientIp(req);
+    const since = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+    const [deviceRes, ipRes, globalRes] = await Promise.all([
+      admin
+        .from("user_files")
+        .select("size_bytes")
+        .eq("device_key", device)
+        .gte("created_at", since)
+        .is("deleted_at", null),
+      admin
+        .from("user_files")
+        .select("size_bytes")
+        .eq("ip", ip || "__no_ip__")
+        .gte("created_at", since)
+        .is("deleted_at", null),
+      admin
+        .from("user_files")
+        .select("size_bytes")
+        .gte("created_at", since)
+        .is("deleted_at", null),
+    ]);
+    for (const res of [deviceRes, ipRes, globalRes]) {
+      if (res.error) return errorResponse(res.error.message, 500);
+    }
+
+    type UsageRow = { size_bytes?: number | string | null };
+    const rowsOf = (data: unknown) => (data ?? []) as UsageRow[];
+    const bytesOf = (rows: UsageRow[]) =>
+      rows.reduce((sum, row) => sum + (Number(row.size_bytes) || 0), 0);
+
+    const deviceRows = rowsOf(deviceRes.data);
+    if (
+      deviceRows.length >= MAX_FILES_PER_DAY
+      || bytesOf(deviceRows) + bytes.byteLength > MAX_BYTES_PER_DAY
+    ) {
+      return errorResponse("Дневной лимит файлов на устройство исчерпан. Попробуй завтра.", 429);
+    }
+
+    if (ip) {
+      const ipRows = rowsOf(ipRes.data);
+      if (
+        ipRows.length >= MAX_FILES_PER_IP_DAY
+        || bytesOf(ipRows) + bytes.byteLength > MAX_BYTES_PER_IP_DAY
+      ) {
+        return errorResponse("Дневной лимит файлов с этого адреса исчерпан. Попробуй завтра.", 429);
+      }
+    }
+
+    const globalRows = rowsOf(globalRes.data);
+    if (
+      globalRows.length >= MAX_FILES_GLOBAL_DAY
+      || bytesOf(globalRows) + bytes.byteLength > MAX_BYTES_GLOBAL_DAY
+    ) {
+      return errorResponse("Дневной лимит сервиса исчерпан. Попробуй позже.", 429);
+    }
+
+    const ttl = Number.isFinite(Number(body.ttlDays)) && Number(body.ttlDays) > 0
+      && Number(body.ttlDays) <= 90
+      ? Number(body.ttlDays)
+      : 7;
+    const path = `user-uploads/${device.slice(0, 36)}/${Date.now()}-${
+      Math.random().toString(36).slice(2, 8)
+    }${extOf(contentType)}`;
+
+    try {
+      await r2Put(path, bytes, contentType);
+    } catch (e) {
+      return errorResponse(e instanceof Error ? e.message : "R2: загрузка не удалась", 500);
+    }
+
+    const expiresAt = new Date(Date.now() + ttl * 24 * 60 * 60 * 1000).toISOString();
+    const { data: rec, error: recError } = await admin
+      .from("user_files")
+      .insert({
+        device_key: device,
+        ip: ip || null,
+        kind: kindOf(contentType),
+        storage_path: path,
+        mime_type: contentType,
+        size_bytes: bytes.byteLength,
+        prompt: typeof body.prompt === "string" ? body.prompt.slice(0, 500) : "",
+        model_label:
+          typeof body.modelLabel === "string" ? body.modelLabel.slice(0, 120) : "",
+        charged_y: Number.isFinite(Number(body.chargedY))
+          ? Math.max(0, Math.floor(Number(body.chargedY)))
+          : 0,
+        expires_at: expiresAt,
+      })
+      .select(SAFE_COLUMNS)
+      .single();
+    if (recError) {
+      // Не оставляем объект-сироту в R2, если строка не записалась.
+      await r2Delete(path).catch(() => {});
+      return errorResponse(recError.message, 500);
+    }
+    return jsonResponse(rec);
+  } catch (e) {
+    console.error("user-media:", e);
+    return errorResponse(e instanceof Error ? e.message : "Unexpected error", 500);
+  }
+});

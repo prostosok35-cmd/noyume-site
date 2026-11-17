@@ -1,10 +1,10 @@
 /**
  * Клиент серверного кошелька (edge-function wallet-api).
  *
- * Баланс Y и квота сообщений больше не живут в localStorage: клиент только
- * показывает последний снимок сервера и просит его изменить. Паспорт —
+ * Баланс Y и недельный Y-бюджет чата больше не живут в localStorage: клиент
+ * только показывает последний снимок сервера и просит его изменить. Паспорт —
  * device_key (как у чатов и квоты AI). Правка localStorage не даёт ни Y,
- * ни сообщений: все проверки в SQL-функциях wallet_*.
+ * ни бюджета: все проверки в SQL-функциях wallet_*.
  */
 
 import { getDeviceKey } from '@/services/chatStore';
@@ -21,11 +21,17 @@ export interface WalletSnapshot {
   plan: PlanId;
   chat: {
     week: string;
+    /** Потрачено Y из недельного бюджета. */
     used: number;
+    /** Старые купленные сообщения (1 единица = 1 реплика). */
     paid: number;
+    /** Недельный Y-бюджет тарифа. */
     weekTotal: number;
+    /** Сколько бюджета открыто ежедневным забором. */
     weekUnlocked: number;
+    /** Остаток бюджета в Y. */
     weekLeft: number;
+    /** Устаревшее поле; равно weekLeft. */
     total: number;
   };
   claim: {
@@ -33,8 +39,17 @@ export interface WalletSnapshot {
     daysLeft: number;
     nextY: number;
     dailyY: number;
-    nextMessages: number;
+    /** Сколько Y бюджета чата даёт сегодняшняя кнопка «Забрать». */
+    nextChatY?: number;
+    /** Дневная доля Y-бюджета без учёта забора. */
+    dailyChatY?: number;
     yStalled: boolean;
+    chatStalled?: boolean;
+    claimedToday: boolean;
+    /** Алиасы старого снимка; сервер отдаёт их ещё один релиз. */
+    nextMessages?: number;
+    dailyMessages?: number;
+    msgStalled?: boolean;
   };
   history: Array<{ amount: number; reason: string; at: string }>;
 }
@@ -47,6 +62,12 @@ export interface WalletActionResult {
   /** Квитанция списания: только по ней сервер делает возврат. */
   spendId?: number;
   costY?: number;
+  /** Сколько Y бюджета чата начислено дневным забором. */
+  grantChatY?: number;
+  /** Сколько Y списано из недельного бюджета (не с баланса). */
+  fromBudgetY?: number;
+  /** Алиас старого ответа. */
+  grantMessages?: number;
   units?: number;
   fromWeek?: number;
   fromPaid?: number;

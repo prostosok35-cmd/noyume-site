@@ -17,22 +17,15 @@
  * для мгновенного рендера до ответа сервера.
  */
 import supabase from '@/utils/supabase';
+import { getDeviceKey } from '@/utils/deviceKey';
 
-const DEVICE_KEY = 'noyume:device-key';
+// Сервисы исторически импортируют паспорт устройства отсюда.
+export { getDeviceKey };
+
 const API_BASE = import.meta.env.VITE_SUPABASE_URL as string | undefined;
 const API_KEY =
   (import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY as string | undefined) ??
   (import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined);
-
-/** Ключ этого устройства (секрет владельца чатов). */
-export function getDeviceKey(): string {
-  let k = window.localStorage.getItem(DEVICE_KEY);
-  if (!k) {
-    k = `dk_${crypto.randomUUID()}_${Date.now().toString(36)}`;
-    window.localStorage.setItem(DEVICE_KEY, k);
-  }
-  return k;
-}
 
 /** Сервер включён, если есть конфиг Supabase. */
 export function isServerStoreReady(): boolean {

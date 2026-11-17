@@ -172,15 +172,15 @@ export default function Settings() {
             </span>
           </div>
 
-          {/* Карточка награды: недельный пакет Y и сообщений */}
+          {/* Карточка награды: недельный пакет Y и бюджет чата */}
           <div className="rounded-xl border border-yume-400/25 bg-yume-500/10 p-4 mb-4">
             <div className="flex items-center justify-between gap-3 flex-wrap">
               <div>
                 <p className="text-sm font-semibold text-white">
-                  {t.settings.reward} · {t.settings.rewardAmount(claim.dailyY)}
+                  {t.settings.reward} · {t.settings.rewardAmount(claim.dailyY, claim.dailyChatY)}
                 </p>
                 <p className="text-xs text-graphite-400 mt-0.5">
-                  {t.settings.rewardWeekly(PLANS[plan].weeklyMessages)}
+                  {t.settings.rewardWeekly(PLANS[plan].weeklyChatY)}
                 </p>
               </div>
               {claim.ready ? (
@@ -188,8 +188,12 @@ export default function Settings() {
                   onClick={async () => {
                     if (await claimBonus()) done(t.settings.rewardClaimed);
                   }}
-                  disabled={claim.nextY === 0}
-                  title={claim.nextY === 0 ? t.settings.rewardStalled(chat.earnedYCap) : undefined}
+                  disabled={claim.nextY === 0 && claim.nextChatY === 0}
+                  title={
+                    claim.nextY === 0 && claim.nextChatY === 0
+                      ? t.settings.rewardStalled(chat.earnedYCap)
+                      : undefined
+                  }
                   className="px-4 py-2 rounded-xl text-sm font-semibold bg-yume-500 text-white hover:bg-yume-400 active:scale-95 transition-all disabled:opacity-40 disabled:cursor-not-allowed"
                 >
                   {t.settings.rewardReady}

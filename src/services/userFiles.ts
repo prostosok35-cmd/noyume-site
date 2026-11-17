@@ -1,21 +1,16 @@
 /**
  * Временные генерации пользователя (Студия): загрузка в приватный бакет
- * user-uploads через admin-api, запись в user_files с TTL 7 дней.
+ * user-uploads через user-media, запись в user_files с TTL 7 дней.
  *
- * Отличие от постоянного uploadMedia (covers): файл непубличный, живёт
- * 7 дней, потом cron-очистка стирает его из Storage и из БД. Владелец —
- * device_key (тот же паспорт устройства, что у чатов).
- *
- * Чтение и удаление — через админ-API пользователя НЕ используется:
- * удалить/посмотреть можно только своё (device_key проверяется сервером).
+ * Владелец — device_key (тот же паспорт устройства, что у чатов), он идёт
+ * заголовком x-device-key. Админ-пароль больше не нужен: раньше обычный
+ * пользователь после оплаченной генерации получал «Не аутентифицирован».
  */
 import { getDeviceKey } from '@/services/chatStore';
-import { FUNCTION_URL, getAdminPassword } from '@/utils/admin';
 
 export interface UserFileRow {
   id: string;
   kind: 'image' | 'video' | 'audio';
-  storage_path: string;
   mime_type: string;
   size_bytes: number;
   prompt: string;
@@ -25,16 +20,23 @@ export interface UserFileRow {
   expires_at: string;
 }
 
+const USER_MEDIA_URL = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/user-media`;
+
 async function call(action: string, payload: Record<string, unknown> = {}): Promise<unknown> {
-  const pw = getAdminPassword();
-  if (!pw) throw new Error('Не аутентифицирован');
-  const res = await fetch(FUNCTION_URL, {
+  const res = await fetch(USER_MEDIA_URL, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${pw}` },
+    headers: {
+      'Content-Type': 'application/json',
+      'x-device-key': getDeviceKey(),
+    },
     body: JSON.stringify({ action, ...payload }),
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error((data as { error?: string }).error || `status ${res.status}`);
+  if (!res.ok) {
+    const message =
+      (data as { error?: string }).error || `Сервер файлов ответил ${res.status}`;
+    throw new Error(message);
+  }
   return data;
 }
 
@@ -59,11 +61,10 @@ export async function uploadUserMedia(
     fr.onerror = () => reject(new Error('Не удалось прочитать файл'));
     fr.readAsDataURL(blob);
   });
-  return (await call('upload-user-media', {
+  return (await call('upload', {
     fileName: `generation-${Date.now()}`,
     contentType: blob.type,
     dataBase64,
-    deviceKey: getDeviceKey(),
     prompt: meta.prompt ?? '',
     modelLabel: meta.modelLabel ?? '',
     chargedY: meta.chargedY ?? 0,
@@ -73,10 +74,10 @@ export async function uploadUserMedia(
 
 /** Список своих временных файлов (не истёкшие). */
 export async function listUserMedia(): Promise<UserFileRow[]> {
-  return (await call('list-user-files', { deviceKey: getDeviceKey() })) as UserFileRow[];
+  return (await call('list')) as UserFileRow[];
 }
 
 /** Удалить свою генерацию немедленно (файл + строка). */
 export async function deleteUserMedia(fileId: string): Promise<void> {
-  await call('delete-user-file', { deviceKey: getDeviceKey(), fileId });
+  await call('delete', { fileId });
 }

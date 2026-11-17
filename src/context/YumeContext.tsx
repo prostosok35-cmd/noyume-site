@@ -1,15 +1,15 @@
 /**
- * Баланс Yume-токенов и квота сообщений — СЕРВЕРНЫЕ.
+ * Баланс Yume-токенов и недельный Y-бюджет чата — СЕРВЕРНЫЕ.
  *
- * Раньше всё лежало в localStorage, поэтому баланс и квоту можно было
+ * Раньше всё лежало в localStorage, поэтому баланс и бюджет можно было
  * подделать из DevTools. Теперь источник правды — таблицы user_wallets /
  * wallet_events и RPC wallet_* в Supabase, а клиент только показывает
  * последний снимок и просит сервер что-то изменить (env
  * `functions/v1/wallet-api`). localStorage хранит лишь кэш снимка для
  * мгновенного рендера — тратить из него нельзя.
  *
- * Что осталось на клиенте: отображение недельной квоты (по серверному
- * weekUnlocked), цена сообщения для подписи и тарифные константы для UI.
+ * Что осталось на клиенте: отображение недельного бюджета (по серверному
+ * weekUnlocked), цена реплики для подписи и тарифные константы для UI.
  * Все списания, начисления и проверки лимитов делает сервер.
  */
 
@@ -44,25 +44,20 @@ const LEGACY_KEYS = [
 /** Награду забирают раз в день — сервер проверяет дату сам. */
 export const CLAIM_INTERVAL_DAYS = 1;
 
-/** Результат покупки пака сообщений: либо списано, либо не хватает/сеть. */
-export type ChatBuyResult =
-  | { ok: true; costY: number }
-  | { ok: false; need: number; error?: 'network' | 'unconfigured' };
-
 export interface ChatQuota {
-  /** Сколько единиц доступно прямо сейчас (неделя + купленное). */
+  /** Сколько Y недельного бюджета доступно прямо сейчас. */
   freeLeft: number;
-  /** Всего доступно единиц без покупки: недельная квота + купленное. */
+  /** Весь недельный Y-бюджет тарифа. */
   freeTotal: number;
-  /** Осталось от недельной квоты (сгорает в понедельник). */
+  /** Осталось от недельного бюджета (сгорает в понедельник). */
   weekLeft: number;
-  /** Недельная квота тарифа. */
+  /** Недельный Y-бюджет тарифа. */
   weekTotal: number;
-  /** Сколько из недельной квоты уже открыто по дням. */
+  /** Сколько Y из бюджета уже открыто по дням. */
   weekUnlocked: number;
-  /** Купленные единицы (не сгорают и не имеют потолка). */
+  /** Старые купленные сообщения (не сгорают; 1 единица = 1 реплика). */
   paid: number;
-  /** Цена сообщения сверх бесплатного (для подписи). */
+  /** Базовая цена реплики сверх бюджета (для подписи). */
   costY: number;
   /** Заработанные Y (часть баланса). */
   earnedY: number;
@@ -83,10 +78,16 @@ export interface ClaimState {
   nextY: number;
   /** Дневная порция без учёта потолка — для подписи «+N Y в день». */
   dailyY: number;
-  /** Сколько сообщений даёт неделя тарифа. */
-  nextMessages: number;
-  /** Потолок заработанных Y не даёт начислить весь пакет. */
+  /** Сколько Y бюджета чата даст кнопка «Забрать» прямо сейчас. */
+  nextChatY: number;
+  /** Дневная доля Y-бюджета без учёта того, забрали её или нет. */
+  dailyChatY: number;
+  /** Потолок заработанных Y не даёт начислить всю дневную порцию. */
   yStalled: boolean;
+  /** Недельный Y-бюджет чата уже открыт целиком. */
+  chatStalled: boolean;
+  /** И Y, и сообщения за сегодня уже забраны. */
+  claimedToday: boolean;
 }
 
 interface YumeContextValue {
@@ -94,22 +95,16 @@ interface YumeContextValue {
   claim: ClaimState;
   /** Активный тариф (подписка). Хранится на сервере. */
   plan: PlanId;
-  /** Недельная квота чата и цена сверх неё. */
+  /** Недельный Y-бюджет чата и цена сверх него. */
   chat: ChatQuota;
-  /** Купить пакет сообщений по id пака (цену проверяет сервер). */
-  buyChatMessages: (packId: string) => Promise<ChatBuyResult>;
   /** Сменить тариф. Только админ (пароль из админ-сессии). */
   setPlan: (next: PlanId) => Promise<boolean>;
-  /** Списать Y. Возвращает квитанцию (spendId) либо null — не хватает/сеть. */
-  spend: (amount: number, reason: string) => Promise<number | null>;
   /** Забрать дневную награду. true — начислено. */
   claimBonus: () => Promise<boolean>;
   /** Welcome теперь выдаёт сервер при первом снимке; метод оставлен совместимо. */
   welcomeIfNewUser: () => Promise<boolean>;
   /** Сброс кошелька устройства. Только админ. */
   resetBalance: () => Promise<void>;
-  /** Вернуть Y по квитанции (сбой после списания). */
-  refund: (spendId: number, reason: string) => Promise<void>;
   /** История операций (последние 30, с сервера). */
   history: readonly SpendRecord[];
   /** Перечитать снимок с сервера. */
@@ -154,7 +149,7 @@ function safePlan(value: unknown): PlanId {
 }
 
 /**
- * Сколько единиц недельной квоты открыто к этому моменту.
+ * Сколько Y недельного бюджета чата открыто к этому моменту.
  * Оставлено для UI/документации; сервер считает то же самое в SQL.
  */
 export function weekAllowance(total: number, at: Date = new Date()): number {
@@ -201,7 +196,7 @@ export function YumeProvider({ children }: { children: ReactNode }) {
   }, [refresh]);
 
   // ai-proxy списывает сообщение сам и присылает свежий снимок кошелька
-  // вместе с ответом: обновляем баланс и квоту без отдельного запроса.
+  // вместе с ответом: обновляем баланс и Y-бюджет без отдельного запроса.
   useEffect(() => {
     const onWallet = (event: Event) => {
       const detail = (event as CustomEvent).detail;
@@ -236,7 +231,7 @@ export function YumeProvider({ children }: { children: ReactNode }) {
   const plan = safePlan(snapshot?.plan);
 
   const chat = useMemo<ChatQuota>(() => {
-    const weekTotal = snapshot?.chat?.weekTotal ?? PLANS[plan].weeklyMessages;
+    const weekTotal = snapshot?.chat?.weekTotal ?? PLANS[plan].weeklyChatY;
     const weekUnlocked = snapshot?.chat?.weekUnlocked ?? weekAllowance(weekTotal);
     const weekLeft = snapshot?.chat?.weekLeft ?? weekUnlocked;
     const paid = nonNeg(snapshot?.chat?.paid);
@@ -244,8 +239,8 @@ export function YumeProvider({ children }: { children: ReactNode }) {
     const earnedYCap = PLANS[plan]?.earnedYCap ?? 0;
     const balance = nonNeg(snapshot?.balance);
     return {
-      freeLeft: weekLeft + paid,
-      freeTotal: weekTotal + paid,
+      freeLeft: weekLeft,
+      freeTotal: weekTotal,
       weekLeft,
       weekTotal,
       weekUnlocked,
@@ -260,43 +255,23 @@ export function YumeProvider({ children }: { children: ReactNode }) {
 
   const claim = useMemo<ClaimState>(() => {
     const c = snapshot?.claim;
+    // Новый снимок отдаёт Y-бюджет в nextChatY/dailyChatY. Старые алиасы
+    // nextMessages/dailyMessages оставлены сервером на один релиз.
+    const dailyChatY = nonNeg(
+      c?.dailyChatY ?? c?.dailyMessages ?? Math.max(1, Math.round((PLANS[plan]?.weeklyChatY ?? 30) / 7)),
+    );
     return {
       ready: Boolean(c?.ready),
       daysLeft: nonNeg(c?.daysLeft),
       nextY: nonNeg(c?.nextY),
       dailyY: nonNeg(c?.dailyY),
-      nextMessages: nonNeg(c?.nextMessages) || PLANS[plan].weeklyMessages,
+      nextChatY: nonNeg(c?.nextChatY ?? c?.nextMessages),
+      dailyChatY,
       yStalled: Boolean(c?.yStalled),
+      chatStalled: Boolean(c?.chatStalled ?? c?.msgStalled),
+      claimedToday: Boolean(c?.claimedToday),
     };
   }, [plan, snapshot]);
-
-  const buyChatMessages = useCallback(
-    async (packId: string): Promise<ChatBuyResult> => {
-      const res = await mutate('buy-chat', { pack: packId });
-      if (!res) return { ok: false, need: 0, error: 'network' };
-      if (!res.ok) return { ok: false, need: nonNeg(res.need) };
-      return { ok: true, costY: nonNeg(res.costY) };
-    },
-    [mutate],
-  );
-
-  const spend = useCallback(
-    async (amount: number, reason: string): Promise<number | null> => {
-      if (!Number.isFinite(amount) || amount <= 0) return null;
-      const res = await mutate('spend', { amount: Math.floor(amount), reason });
-      if (!res?.ok) return null;
-      return nonNeg(res.spendId) || null;
-    },
-    [mutate],
-  );
-
-  const refund = useCallback(
-    async (spendId: number, reason: string): Promise<void> => {
-      if (!spendId) return;
-      await mutate('refund', { spendId, reason });
-    },
-    [mutate],
-  );
 
   const claimBonus = useCallback(async (): Promise<boolean> => {
     const res = await mutate('claim');
@@ -338,12 +313,9 @@ export function YumeProvider({ children }: { children: ReactNode }) {
       plan,
       setPlan,
       chat,
-      buyChatMessages,
-      spend,
       claimBonus,
       welcomeIfNewUser,
       resetBalance,
-      refund,
       history,
       refresh,
     }),
@@ -353,12 +325,9 @@ export function YumeProvider({ children }: { children: ReactNode }) {
       plan,
       setPlan,
       chat,
-      buyChatMessages,
-      spend,
       claimBonus,
       welcomeIfNewUser,
       resetBalance,
-      refund,
       history,
       refresh,
     ],

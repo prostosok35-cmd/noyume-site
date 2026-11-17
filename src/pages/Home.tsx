@@ -3,6 +3,7 @@ import { ArrowRight, Heart, Images, Package, Gamepad2, Users, MessageCircle, Spa
 import { useRouter } from '@/router/Router';
 import { useLang } from '@/context/LanguageContext';
 import { useCatalog } from '@/context/CatalogContext';
+import { useAdultMode } from '@/context/AdultModeContext';
 import { subscribeGenerations, type GeneratedArt } from '@/data/generations';
 import GeneratedArtCard from '@/components/GeneratedArtCard';
 import { projects } from '@/data/content';
@@ -15,6 +16,8 @@ export default function Home() {
   const { navigate } = useRouter();
   const { t } = useLang();
   const { worlds, characters, packs, artworks } = useCatalog();
+  const { adult } = useAdultMode();
+  const visibleArtworks = artworks.filter((a) => !a.isAdult || adult);
   const [generations, setGenerations] = useState<readonly GeneratedArt[]>([]);
 
   useEffect(() => subscribeGenerations(setGenerations), []);
@@ -234,7 +237,7 @@ export default function Home() {
             />
           </div>
           <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3">
-            {artworks.slice(0, 4).map((art, i) => (
+            {visibleArtworks.slice(0, 4).map((art, i) => (
               <div
                 key={art.id}
                 className="reveal"

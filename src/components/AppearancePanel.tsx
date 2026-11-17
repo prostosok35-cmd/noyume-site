@@ -140,7 +140,7 @@ function BackgroundSection({
 }
 
 export default function AppearancePanel({ open, onClose }: AppearancePanelProps) {
-  const { settings, setWallpaper, setOpacity, setBlur, toggleEffects, setSfx } =
+  const { settings, setWallpaper, setTheme, setOpacity, setBlur, toggleEffects, setSfx } =
     useAppearance();
   const { t } = useLang();
   const sfxLabel: Record<string, string> = {
@@ -272,49 +272,73 @@ export default function AppearancePanel({ open, onClose }: AppearancePanelProps)
             </div>
           </section>
 
-          {/* Themes */}
+          {/* Themes: modern / Windows XP / Y2K. Темы меняют палитру и шрифт,
+              фон остаётся отдельным слоем и не сбрасывается. */}
           <section>
-            <h3 className="text-sm font-semibold text-graphite-200 mb-3">
+            <h3 className="text-sm font-semibold text-graphite-200 mb-1">
               {t.appearance.themes}
             </h3>
+            <p className="text-xs text-graphite-500 mb-3">{t.appearance.themeHint}</p>
             <div className="space-y-2">
-              {themes.map((theme) => (
-                <div
-                  key={theme.id}
-                  className={`flex items-center justify-between px-3 sm:px-4 py-3 rounded-xl border transition-all ${
-                    theme.status === 'active'
-                      ? 'border-yume-400/40 bg-yume-500/10'
-                      : 'border-white/5 bg-graphite-800/40'
-                  }`}
-                >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <span
-                      aria-hidden
-                      className="w-8 h-6 rounded-md shrink-0 border border-white/10"
-                      style={{ background: THEME_SWATCH[theme.id] ?? THEME_SWATCH.modern }}
-                    />
-                    <span
-                      className={`text-sm font-medium truncate ${
-                        theme.status === 'active'
-                          ? 'text-white'
-                          : 'text-graphite-400'
-                      }`}
-                    >
-                      {theme.name}
-                    </span>
-                  </div>
-                  {theme.status === 'active' ? (
-                    <span className="badge bg-yume-500/20 text-yume-300">
-                      {t.appearance.active}
-                    </span>
-                  ) : (
-                    <span className="badge bg-graphite-700 text-graphite-400 flex items-center gap-1">
-                      <Lock size={10} />
-                      {t.appearance.comingSoon}
-                    </span>
-                  )}
-                </div>
-              ))}
+              {themes.map((theme) => {
+                const selected = settings.theme === theme.id;
+                const locked = theme.status !== 'active';
+                return (
+                  <button
+                    key={theme.id}
+                    type="button"
+                    disabled={locked}
+                    aria-pressed={selected}
+                    onClick={() => setTheme(theme.id)}
+                    className={`w-full flex items-center justify-between px-3 sm:px-4 py-3 rounded-xl border text-left transition-all ${
+                      selected
+                        ? 'border-yume-400/60 bg-yume-500/15'
+                        : locked
+                          ? 'border-white/5 bg-graphite-800/40 cursor-not-allowed'
+                          : 'border-white/10 bg-graphite-800/40 hover:border-white/25'
+                    }`}
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <span
+                        aria-hidden
+                        className="w-8 h-6 rounded-md shrink-0 border border-white/10"
+                        style={{ background: THEME_SWATCH[theme.id] ?? THEME_SWATCH.modern }}
+                      />
+                      <span className="min-w-0">
+                        <span
+                          className={`block text-sm font-medium truncate ${
+                            locked ? 'text-graphite-400' : 'text-white'
+                          }`}
+                        >
+                          {theme.name}
+                        </span>
+                        {!locked && (
+                          <span className="block text-[10px] text-graphite-500">
+                            {theme.id === 'modern'
+                              ? 'Inter + Sora, ночная палитра'
+                              : theme.id === 'windows-xp'
+                                ? 'Bliss, Luna-заголовок, Tahoma, панель задач'
+                                : 'Жидкий хром, глянец, пузыри, Michroma'}
+                          </span>
+                        )}
+                      </span>
+                    </div>
+                    {locked ? (
+                      <span className="badge bg-graphite-700 text-graphite-400 flex items-center gap-1 shrink-0">
+                        <Lock size={10} />
+                        {t.appearance.comingSoon}
+                      </span>
+                    ) : selected ? (
+                      <span className="badge bg-yume-500/20 text-yume-300 flex items-center gap-1 shrink-0">
+                        <Check size={11} />
+                        {t.appearance.active}
+                      </span>
+                    ) : (
+                      <span className="text-[11px] text-graphite-400 shrink-0">Выбрать</span>
+                    )}
+                  </button>
+                );
+              })}
             </div>
           </section>
         </div>

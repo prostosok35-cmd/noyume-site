@@ -50,7 +50,8 @@ export default function Navbar({ onOpenAppearance }: NavbarProps) {
     (route === 'pack-detail' && itemRoute === 'packs') ||
     (route === 'artwork-detail' && itemRoute === 'animeart') ||
     (route === 'world' && itemRoute === 'packs') ||
-    (route === 'character' && itemRoute === 'packs');
+    (route === 'character' && itemRoute === 'packs') ||
+    (route === 'edit' && itemRoute === 'generate');
 
   return (
     <>
@@ -61,7 +62,7 @@ export default function Navbar({ onOpenAppearance }: NavbarProps) {
             : 'bg-transparent'
         }`}
       >
-        <nav className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
+        <nav className="mx-auto flex h-16 max-w-7xl items-center justify-between px-3 sm:px-6 lg:px-8">
           {/* Logo */}
           <button
             onClick={() => handleNavigate('home')}
@@ -102,7 +103,7 @@ export default function Navbar({ onOpenAppearance }: NavbarProps) {
             </div>
 
           {/* Right actions */}
-          <div className="flex items-center gap-1.5 sm:gap-2">
+          <div className="flex items-center gap-1 sm:gap-2">
             {/* Баланс виден и на телефоне: это вход в пополнение и покупку */}
             <YumeBadge />
             <AdultModeToggle />
@@ -113,7 +114,7 @@ export default function Navbar({ onOpenAppearance }: NavbarProps) {
                 navigate('settings');
                 setMobileOpen(false);
               }}
-              className={`p-2.5 rounded-lg border transition-all duration-200 ${
+              className={`p-2 sm:p-2.5 rounded-lg border transition-all duration-200 ${
                 route === 'settings'
                   ? 'border-yume-400/40 text-yume-200 bg-yume-500/10'
                   : 'border-white/10 text-graphite-300 hover:text-white hover:border-white/20 hover:bg-white/5'
@@ -150,14 +151,14 @@ export default function Navbar({ onOpenAppearance }: NavbarProps) {
 
             <button
               onClick={onOpenAppearance}
-                className="p-2.5 rounded-lg border border-white/10 text-graphite-300 hover:text-white hover:border-white/20 hover:bg-white/5 transition-all duration-200 active:scale-95"
+                className="p-2 sm:p-2.5 rounded-lg border border-white/10 text-graphite-300 hover:text-white hover:border-white/20 hover:bg-white/5 transition-all duration-200 active:scale-95"
                 aria-label={t.appearance.title}
               >                <Palette size={18} />
               </button>
 
             <button
               onClick={() => setMobileOpen(!mobileOpen)}
-              className="md:hidden p-2.5 rounded-lg border border-white/10 text-graphite-300 hover:text-white transition-colors"
+              className="p-2 sm:p-2.5 md:hidden rounded-lg border border-white/10 text-graphite-300 hover:text-white transition-colors"
               aria-label="Menu"
             >
               {mobileOpen ? <X size={18} /> : <Menu size={18} />}

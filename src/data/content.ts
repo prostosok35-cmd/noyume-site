@@ -51,6 +51,11 @@ export interface Character {
   collectionIds: string[];
 }
 
+export interface ProductAttribute {
+  label: string;
+  value: string;
+}
+
 export interface Pack {
   id: string;
   characterId: string;
@@ -67,6 +72,10 @@ export interface Pack {
   cover: string;
   description: string;
   gallery: string[];
+  /** 18+ пак: обложка и превью скрыты без подтверждённого возраста. */
+  isAdult: boolean;
+  /** Характеристики товара для карточки (формат, разрешение, состав). */
+  attributes?: ProductAttribute[];
 }
 
 export interface FullCollection {
@@ -77,6 +86,7 @@ export interface FullCollection {
   packIds: string[];
   price: number;
   quality: string;
+  attributes?: ProductAttribute[];
 }
 
 // Пусто до наполнения через админку (Supabase).
@@ -164,6 +174,8 @@ export interface Artwork {
   aspect: 'portrait' | 'landscape' | 'square';
   packId?: string;
   isPreview?: boolean;
+  /** Превью принадлежит 18+ паку — вне взрослого режима не показывается. */
+  isAdult?: boolean;
   /** ISO-дата загрузки — для фильтра «Latest». */
   createdAt?: string;
 }
@@ -200,24 +212,27 @@ export interface ProjectNewsEntry {
   /** ISO-дата, показываем как есть (без локализации). */
   date: string;
   projectId?: string;
+  /** Обложка в стиле проекта; новости используют тот же набор, что и карточки. */
+  image?: string;
   text: string;
 }
 
 export const projectNews: ProjectNewsEntry[] = [
-  { id: 'news-portal-live', date: '2026-10-15', projectId: 'noyume-portal', text: 'Портал собран: чат персонажей, студия и галерея живут здесь же. Дальше — сюжеты и игры, по кусочкам.' },
-  { id: 'news-chat-retry', date: '2026-10-16', projectId: 'chat-characters', text: 'Ответ персонажа теперь сам делает честный повтор при сбое сети — без двойного списания токенов.' },
-  { id: 'news-gallery-filters', date: '2026-10-18', projectId: 'animeart', text: 'Фильтры галереи применяются сразу, без кнопки «Применить».' },
+  { id: 'news-portal-live', date: '2026-10-15', projectId: 'noyume-portal', image: '/art/cover-noyume-portal.webp', text: 'Портал собран: чат персонажей, студия и галерея живут здесь же. Дальше — сюжеты и игры, по кусочкам.' },
+  { id: 'news-chat-retry', date: '2026-10-16', projectId: 'chat-characters', image: '/art/cover-chat-characters.webp', text: 'Ответ персонажа теперь сам делает честный повтор при сбое сети — без двойного списания токенов.' },
+  { id: 'news-gallery-filters', date: '2026-10-18', projectId: 'animeart', image: '/art/cover-animeart.webp', text: 'Фильтры галереи применяются сразу, без кнопки «Применить».' },
 ];
 
 export const projects: Project[] = [
-  { id: 'noyume-packs', title: 'NoYume Packs', category: 'SERVICE', status: 'Development', description: 'Digital anime packs — curated illustration collections for creators and fans.', image: 'https://images.pexels.com/photos/14442408/pexels-photo-14442408.jpeg?auto=compress&cs=tinysrgb&w=800', link: { kind: 'route', route: 'packs' } },
-  { id: 'case-battle', title: 'Case Battle', category: 'GAME', status: 'Planned', description: 'Anime character battle project with case-opening mechanics.', image: 'https://images.pexels.com/photos/37053002/pexels-photo-37053002.jpeg?auto=compress&cs=tinysrgb&w=800' },
-  { id: 'animeart', title: 'AnimeArt', category: 'PROJECT', status: 'Released', description: 'AI-assisted anime artwork gallery and creative showcase.', image: 'https://images.pexels.com/photos/38454106/pexels-photo-38454106.jpeg?auto=compress&cs=tinysrgb&w=800', link: { kind: 'route', route: 'animeart' } },
-  { id: 'starlight', title: 'Starlight Engine', category: 'EXPERIMENT', status: 'Development', description: 'A lightweight visual novel engine built for web. Interactive storytelling with anime-style scenes.', image: 'https://images.pexels.com/photos/9667555/pexels-photo-9667555.jpeg?auto=compress&cs=tinysrgb&w=800' },
-  { id: 'yume-radio', title: 'Yume Radio', category: 'EXPERIMENT', status: 'Planned', description: 'A 24/7 lo-fi anime radio stream with live visual backgrounds.', image: 'https://images.pexels.com/photos/957061/milky-way-starry-sky-night-sky-star-957061.jpeg?auto=compress&cs=tinysrgb&w=800' },
-  { id: 'noyume-portal', title: 'NoYume Portal', category: 'SERVICE', status: 'Released', description: 'The central hub connecting all NoYume projects and content in one digital space.', image: 'https://images.pexels.com/photos/31768176/pexels-photo-31768176.jpeg?auto=compress&cs=tinysrgb&w=800', link: { kind: 'route', route: 'projects' } },
-  { id: 'chat-characters', title: 'Character Chat', category: 'SERVICE', status: 'Released', description: 'Live conversations with characters — fresh engine, honest errors, smooth replies.', image: 'https://images.pexels.com/photos/12345064/pexels-photo-12345064.jpeg?auto=compress&cs=tinysrgb&w=800', link: { kind: 'route', route: 'chat' } },
-  { id: 'generation-studio', title: 'Generation Studio', category: 'PROJECT', status: 'Released', description: 'AI studio for images — model picker, quality presets and honest load errors.', image: 'https://images.pexels.com/photos/3861969/pexels-photo-3861969.jpeg?auto=compress&cs=tinysrgb&w=800', link: { kind: 'route', route: 'generate' } },
+  // Обложки — та же арт-серия, что и обои (scripts/generate-art.mjs).
+  { id: 'noyume-packs', title: 'NoYume Packs', category: 'SERVICE', status: 'Development', description: 'Digital anime packs — curated illustration collections for creators and fans.', image: '/art/cover-noyume-packs.webp', link: { kind: 'route', route: 'packs' } },
+  { id: 'case-battle', title: 'Case Battle', category: 'GAME', status: 'Planned', description: 'Anime character battle project with case-opening mechanics.', image: '/art/cover-case-battle.webp' },
+  { id: 'animeart', title: 'AnimeArt', category: 'PROJECT', status: 'Released', description: 'AI-assisted anime artwork gallery and creative showcase.', image: '/art/cover-animeart.webp', link: { kind: 'route', route: 'animeart' } },
+  { id: 'starlight', title: 'Starlight Engine', category: 'EXPERIMENT', status: 'Development', description: 'A lightweight visual novel engine built for web. Interactive storytelling with anime-style scenes.', image: '/art/cover-starlight.webp' },
+  { id: 'yume-radio', title: 'Yume Radio', category: 'EXPERIMENT', status: 'Planned', description: 'A 24/7 lo-fi anime radio stream with live visual backgrounds.', image: '/art/cover-yume-radio.webp' },
+  { id: 'noyume-portal', title: 'NoYume Portal', category: 'SERVICE', status: 'Released', description: 'The central hub connecting all NoYume projects and content in one digital space.', image: '/art/cover-noyume-portal.webp', link: { kind: 'route', route: 'projects' } },
+  { id: 'chat-characters', title: 'Character Chat', category: 'SERVICE', status: 'Released', description: 'Live conversations with characters — fresh engine, honest errors, smooth replies.', image: '/art/cover-chat-characters.webp', link: { kind: 'route', route: 'chat' } },
+  { id: 'generation-studio', title: 'Generation Studio', category: 'PROJECT', status: 'Released', description: 'AI studio for images — model picker, quality presets and honest load errors.', image: '/art/cover-generation-studio.webp', link: { kind: 'route', route: 'generate' } },
 ];
 
 // --- Wallpapers & Themes (оформление, не контент) ---
@@ -235,19 +250,29 @@ export interface WallpaperOption {
   seasonYear?: string;
 }
 
+/**
+ * Арт — одна серия, нарисованная подключённой моделью (scripts/generate-art.mjs):
+ * ночь, млечный путь, тёплые огни в долине. WebP 1920×1080 — 200–370 КБ.
+ */
 const baseWallpapers: WallpaperOption[] = [
-  { id: 'default', name: 'Default Night Sky', image: '' },
-  { id: 'sunset', name: 'Sunset', image: 'https://images.pexels.com/photos/8180039/pexels-photo-8180039.jpeg?auto=compress&cs=tinysrgb&w=1920' },
-  { id: 'deep-space', name: 'Deep Space', image: 'https://images.pexels.com/photos/37269529/pexels-photo-37269529.jpeg?auto=compress&cs=tinysrgb&w=1920' },
-  { id: 'anime-city', name: 'Anime Wallpaper', image: 'https://images.pexels.com/photos/1510610/pexels-photo-1510610.jpeg?auto=compress&cs=tinysrgb&w=1920' },
-  { id: 'milky-way', name: 'Milky Way', image: 'https://images.pexels.com/photos/957061/milky-way-starry-sky-night-sky-star-957061.jpeg?auto=compress&cs=tinysrgb&w=1920' },
-  { id: 'nebula', name: 'Nebula', image: 'https://images.pexels.com/photos/37269546/pexels-photo-37269546.jpeg?auto=compress&cs=tinysrgb&w=1920' },
+  { id: 'default', name: 'Night Sky', image: '' },
+  // Сцены тем: XP — Bliss, Y2K — жидкий хром. Это часть стиля темы, но их
+  // можно включить и отдельно, как обычные обои.
+  { id: 'theme-xp-bliss', name: 'Bliss (Windows XP)', image: '/wallpapers/theme-xp-bliss.svg' },
+  { id: 'theme-y2k-chrome', name: 'Liquid Chrome (Y2K)', image: '/wallpapers/theme-y2k-chrome.svg' },
+  { id: 'wall-night', name: 'Moonlit Valley', image: '/art/wall-night.webp' },
+  { id: 'wall-autumn', name: 'Amber Valley', image: '/art/wall-autumn.webp' },
+  { id: 'wall-winter', name: 'Aurora Lake', image: '/art/wall-winter.webp' },
+  { id: 'wall-spring', name: 'Sakura Moon', image: '/art/wall-spring.webp' },
+  { id: 'wall-summer', name: 'Fireworks Bay', image: '/art/wall-summer.webp' },
 ];
 
 /**
  * Годовой набор сезонных фонов. Сезонный год начинается в сентябре: осень
- * 2026 и зима 2026/27 — это набор «2026–2027». Наборы — чистый CSS, поэтому
- * ничего не грузится и работает офлайн; новый год добавляется одной записью.
+ * 2026 и зима 2026/27 — это набор «2026–2027». Картинки — SVG в public/
+ * (генерируются scripts/generate-wallpapers.mjs), поэтому они работают
+ * офлайн и не зависят от внешних фотостоков. Новый год добавляется одной
+ * записью и запуском генератора.
  */
 export interface SeasonalSet {
   id: string;
@@ -265,22 +290,10 @@ export const seasonalSets: SeasonalSet[] = [
     label: '2026 — 2027',
     from: 2026,
     seasons: {
-      autumn: {
-        name: 'Autumn',
-        image: 'radial-gradient(ellipse at 25% 15%, rgba(255,106,0,0.35) 0%, transparent 55%), radial-gradient(ellipse at 80% 90%, rgba(124,77,255,0.4) 0%, transparent 55%), linear-gradient(180deg, #170f14 0%, #0b0709 100%)',
-      },
-      winter: {
-        name: 'Winter Night',
-        image: 'radial-gradient(ellipse at 20% 10%, rgba(125,169,238,0.35) 0%, transparent 55%), radial-gradient(ellipse at 85% 85%, rgba(173,216,255,0.22) 0%, transparent 55%), linear-gradient(180deg, #0f1522 0%, #0a0d15 100%)',
-      },
-      spring: {
-        name: 'Sakura Bloom',
-        image: 'radial-gradient(ellipse at 30% 15%, rgba(255,183,197,0.35) 0%, transparent 55%), radial-gradient(ellipse at 80% 90%, rgba(216,132,180,0.28) 0%, transparent 55%), linear-gradient(180deg, #1a1218 0%, #120b10 100%)',
-      },
-      summer: {
-        name: 'Summer Tide',
-        image: 'radial-gradient(ellipse at 25% 15%, rgba(64,199,214,0.32) 0%, transparent 55%), radial-gradient(ellipse at 80% 90%, rgba(255,196,120,0.2) 0%, transparent 55%), linear-gradient(180deg, #0e171b 0%, #08100f 100%)',
-      },
+      autumn: { name: 'Amber Valley', image: '/art/wall-autumn.webp' },
+      winter: { name: 'Aurora Lake', image: '/art/wall-winter.webp' },
+      spring: { name: 'Sakura Moon', image: '/art/wall-spring.webp' },
+      summer: { name: 'Fireworks Bay', image: '/art/wall-summer.webp' },
     },
   },
   {
@@ -288,22 +301,10 @@ export const seasonalSets: SeasonalSet[] = [
     label: '2027 — 2028',
     from: 2027,
     seasons: {
-      autumn: {
-        name: 'Amber Fog',
-        image: 'radial-gradient(ellipse at 20% 20%, rgba(255,170,64,0.32) 0%, transparent 55%), radial-gradient(ellipse at 80% 80%, rgba(150,64,32,0.4) 0%, transparent 55%), linear-gradient(180deg, #191008 0%, #0c0705 100%)',
-      },
-      winter: {
-        name: 'Ice Aurora',
-        image: 'radial-gradient(ellipse at 25% 10%, rgba(94,255,214,0.28) 0%, transparent 55%), radial-gradient(ellipse at 80% 85%, rgba(140,110,255,0.32) 0%, transparent 55%), linear-gradient(180deg, #08161a 0%, #070a12 100%)',
-      },
-      spring: {
-        name: 'Wisteria Dawn',
-        image: 'radial-gradient(ellipse at 30% 15%, rgba(186,150,255,0.32) 0%, transparent 55%), radial-gradient(ellipse at 80% 90%, rgba(255,180,220,0.24) 0%, transparent 55%), linear-gradient(180deg, #151020 0%, #0d0a14 100%)',
-      },
-      summer: {
-        name: 'Neon Heat',
-        image: 'radial-gradient(ellipse at 25% 15%, rgba(255,64,150,0.28) 0%, transparent 55%), radial-gradient(ellipse at 80% 90%, rgba(255,180,64,0.24) 0%, transparent 55%), linear-gradient(180deg, #1a0f16 0%, #0f0709 100%)',
-      },
+      autumn: { name: 'Amber Fog', image: '/art/wall-amber-fog.webp' },
+      winter: { name: 'Ice Crystals', image: '/art/wall-ice-crystals.webp' },
+      spring: { name: 'Wisteria Dawn', image: '/art/wall-wisteria.webp' },
+      summer: { name: 'Neon Heat', image: '/art/wall-neon-heat.webp' },
     },
   },
 ];
@@ -321,12 +322,20 @@ export const wallpapers: WallpaperOption[] = [
   ),
 ];
 
-/** Старые id сезонных фонов (до годовых наборов) — чтобы не потерять выбор. */
+/**
+ * Старые id фонов — чтобы у тех, кто уже выбрал обои, выбор не слетел:
+ * сезоны до годовых наборов и прежние SVG-обои, заменённые арт-серией.
+ */
 const LEGACY_SEASON_ALIAS: Record<string, string> = {
   'season-autumn': 'season-2026-2027-autumn',
   'season-winter': 'season-2026-2027-winter',
   'season-spring': 'season-2026-2027-spring',
   'season-summer': 'season-2026-2027-summer',
+  sunset: 'wall-autumn',
+  'deep-space': 'wall-night',
+  'anime-city': 'wall-spring',
+  'milky-way': 'wall-night',
+  nebula: 'wall-winter',
 };
 
 /** Приводит сохранённый id к текущей схеме (старые сезоны → годовой набор). */
@@ -365,7 +374,7 @@ export function isCssBackground(image: string): boolean {
 export interface ThemeOption { id: string; name: string; status: 'active' | 'coming-soon'; }
 export const themes: ThemeOption[] = [
   { id: 'modern', name: 'Modern', status: 'active' },
-  { id: 'windows-xp', name: 'Windows XP', status: 'coming-soon' },
-  { id: 'y2k', name: 'Y2K', status: 'coming-soon' },
+  { id: 'windows-xp', name: 'Windows XP', status: 'active' },
+  { id: 'y2k', name: 'Y2K', status: 'active' },
   { id: 'frutiger-aero', name: 'Frutiger Aero', status: 'coming-soon' },
 ];

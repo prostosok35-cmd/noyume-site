@@ -2,13 +2,32 @@ import { isCssBackground } from '@/data/content';
 import { useAppearance } from '@/context/AppearanceContext';
 import Starfield from './Starfield';
 
-const BASE_GRADIENT =
-  'radial-gradient(ellipse at 20% 0%, #1a1535 0%, transparent 50%), radial-gradient(ellipse at 80% 100%, #1e1838 0%, transparent 50%), linear-gradient(180deg, #131318 0%, #0d0d11 100%)';
+/** Подложка темы — включается, когда обои не выбраны или не загрузились. */
+const BASE_GRADIENTS: Record<string, string> = {
+  // Modern — арт-серия: ночная долина под млечным путём (public/art).
+  modern: "url('/art/wall-night.webp') center / cover no-repeat, #0a0c18",
+  // Темы — это сцены, а не градиенты: XP получает Bliss-пейзаж,
+  // Y2K — жидкий хром с пузырями (SVG лежат в public/wallpapers).
+  'windows-xp':
+    "url('/wallpapers/theme-xp-bliss.svg') center / cover no-repeat, linear-gradient(180deg, #123a75 0%, #081b3e 100%)",
+  y2k: "url('/wallpapers/theme-y2k-chrome.svg') center / cover no-repeat, linear-gradient(180deg, #0b1b28 0%, #050b12 100%)",
+};
+
+/** Затемнение поверх сцен тем: Bliss и хром светлые, без него текст не читается. */
+const THEME_SCRIM: Record<string, string> = {
+  'windows-xp':
+    'linear-gradient(180deg, rgba(4,18,44,0.5) 0%, rgba(4,18,44,0.18) 34%, rgba(4,18,44,0.58) 100%)',
+  y2k: 'linear-gradient(180deg, rgba(3,6,16,0.3) 0%, rgba(3,6,16,0.1) 40%, rgba(3,6,16,0.5) 100%)',
+};
 
 export default function Background() {
   const { settings, currentWallpaper } = useAppearance();
   const isCss = Boolean(currentWallpaper.image) && isCssBackground(currentWallpaper.image);
   const hasImage = Boolean(currentWallpaper.image) && !isCss;
+  // Сцена темы уже нарисована под её читаемость: второй тёмный слой поверх
+  // гасил Bliss до ровного синего пятна.
+  const isThemeScene = currentWallpaper.id.startsWith('theme-');
+  const baseGradient = BASE_GRADIENTS[settings.theme] ?? BASE_GRADIENTS.modern;
 
   return (
     <div className="fixed inset-0 z-0 overflow-hidden">
@@ -18,7 +37,7 @@ export default function Background() {
       <div
         className="absolute inset-0 transition-all duration-700"
         style={{
-          background: isCss ? currentWallpaper.image : BASE_GRADIENT,
+          background: isCss ? currentWallpaper.image : baseGradient,
           opacity: isCss ? settings.opacity / 100 : 1,
           filter: isCss && settings.blur ? `blur(${settings.blur}px)` : 'none',
           transform: isCss && settings.blur ? 'scale(1.05)' : 'none',
@@ -33,15 +52,23 @@ export default function Background() {
             backgroundImage: `url(${currentWallpaper.image})`,
             backgroundSize: 'cover',
             backgroundPosition: 'center',
-            opacity: settings.opacity / 100,
+            opacity: isThemeScene ? 1 : settings.opacity / 100,
             filter: settings.blur ? `blur(${settings.blur}px)` : 'none',
             transform: settings.blur ? 'scale(1.05)' : 'none',
           }}
         />
       )}
 
-      {/* Dark overlay for readability */}
-      {hasImage && (
+      {/* Сцена темы всегда под затемнением — иначе светлый пейзаж «съедает» текст. */}
+      {THEME_SCRIM[settings.theme] && (
+        <div
+          className="absolute inset-0"
+          style={{ background: THEME_SCRIM[settings.theme] }}
+        />
+      )}
+
+      {/* Dark overlay for readability (сцены тем уже с затемнением) */}
+      {hasImage && !isThemeScene && (
         <div
           className="absolute inset-0 transition-opacity duration-700"
           style={{
@@ -51,8 +78,8 @@ export default function Background() {
         />
       )}
 
-      {/* Nebula glow accents */}
-      {settings.effects && (
+      {/* Nebula glow accents (на сценах тем не нужны: там своё небо) */}
+      {settings.effects && !isThemeScene && (
         <>
           <div
             className="absolute top-[10%] left-[15%] w-[400px] h-[400px] rounded-full animate-drift-slow"
@@ -72,8 +99,8 @@ export default function Background() {
         </>
       )}
 
-      {/* Stars */}
-      {settings.effects && <Starfield />}
+      {/* Stars (звёзды только на ночных фонах, не на Bliss и хроме) */}
+      {settings.effects && !isThemeScene && <Starfield />}
     </div>
   );
 }

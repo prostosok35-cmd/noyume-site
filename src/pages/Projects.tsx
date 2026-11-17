@@ -166,6 +166,15 @@ export default function Projects() {
                 }}
                 className="card w-full text-left p-4 flex flex-col sm:flex-row sm:items-start gap-2 sm:gap-4 card-hover group"
               >
+                {n.image && (
+                  <span className="aspect-[16/10] w-full shrink-0 overflow-hidden rounded-lg border border-white/10 sm:w-28">
+                    <SmartImage
+                      src={n.image}
+                      alt=""
+                      className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
+                    />
+                  </span>
+                )}
                 <span className="text-xs text-graphite-500 sm:min-w-[5.5rem] tabular-nums">{n.date}</span>
                 <div className="flex-1">
                   {n.projectId && (

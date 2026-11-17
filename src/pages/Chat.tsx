@@ -4,7 +4,12 @@ import { useLang } from '@/context/LanguageContext';
 import { useYume } from '@/context/YumeContext';
 import { useAdultMode } from '@/context/AdultModeContext';
 import { MAX_MESSAGES_PER_CHAT } from '@/services/chatEngine';
-import { fetchChatModels, priceForModel, type StudioModel } from '@/services/aiModels';
+import {
+  fetchChatModels,
+  isChatModelAvailable,
+  priceForModel,
+  type StudioModel,
+} from '@/services/aiModels';
 import {
   ChatPaymentError,
   chatCompletion,
@@ -56,7 +61,7 @@ const FILTERS: { id: Filter; key: 'filterAll' | 'filterSfw' | 'filterAdult' }[] 
  */
 export default function Chat() {
   const { t } = useLang();
-  const { balance, plan, chat, refresh } = useYume();
+  const { balance, plan, chat, claim, claimBonus, refresh } = useYume();
   const { adult } = useAdultMode();
 
   const configured = isAiConfigured();
@@ -68,6 +73,15 @@ export default function Chat() {
   const [rosterLoading, setRosterLoading] = useState(true);
   const [filter, setFilter] = useState<Filter>('all');
   const [view, setView] = useState<View>({ kind: 'roster' });
+
+  // Смена экрана (лента → профиль → диалог) начинается сверху: иначе после
+  // длинного профиля диалог открывался прокрученным и шапка была за кадром.
+  useEffect(() => {
+    // instant: в index.css включён плавный скролл, из-за него новый экран
+    // открывался с анимацией от прошлой позиции, а не сразу сверху.
+    window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
+  }, [view]);
+
   const [messages, setMessages] = useState<StoredChat['messages']>([]);
   const [convKey, setConvKey] = useState<string>('');
   const [models, setModels] = useState<StudioModel[]>([]);
@@ -138,13 +152,46 @@ export default function Chat() {
     };
   }, [configured]);
 
+  // Тариф сменился или взрослый режим выключился — выбранную модель могло
+  // закрыть. Уводим на первую доступную, чтобы в поле не осталась «чужая».
+  useEffect(() => {
+    if (models.length === 0) return;
+    setModelId((cur) => {
+      const selected = models.find((m) => m.id === cur);
+      if (selected && isChatModelAvailable(selected, plan, adult)) return cur;
+      const usable = models.filter((m) => isChatModelAvailable(m, plan, adult));
+      return (usable.find((m) => m.health_status !== 'down') ?? usable[0])?.id ?? '';
+    });
+  }, [models, plan, adult]);
+
+  /** Приветствие карточки: first_message, иначе первый альтернативный. */
+  const greetingFor = (character: ChatCharacterRow): string => {
+    const alts = Array.isArray(character.alt_greetings) ? character.alt_greetings : [];
+    return (character.first_message?.trim() || alts.filter(Boolean)[0] || '').trim();
+  };
+
   /** Открыть диалог персонажа: активный (легаси-совместимо) или новый. */
   const openConversation = (character: ChatCharacterRow, convKeyArg?: string) => {
     const key = convKeyArg ?? getActiveCharKey(character.id) ?? `c:${character.id}`;
     const stored = loadConversation(key);
+    // Первый заход в пустой диалог: здоровается персонаж, а не tagline.
+    // Раньше здесь показывался tagline из пустого состояния, хотя в карточке
+    // уже есть first_message; новый чат создавал приветствие, а открытый — нет.
+    let thread = stored.messages;
+    if (thread.length === 0) {
+      const greeting = greetingFor(character);
+      if (greeting) {
+        thread = [msg('assistant', greeting)];
+        saveConversation(key, {
+          messages: thread,
+          modelId: stored.modelId ?? '',
+          draft: stored.draft ?? '',
+        });
+      }
+    }
     setConvKey(key);
     setView({ kind: 'conversation', character });
-    setMessages(stored.messages);
+    setMessages(thread);
     setDraft(stored.draft ?? ''); // свой черновик этого диалога
     if (stored.modelId && models.some((m) => m.id === stored.modelId)) setModelId(stored.modelId);
     setError(null);
@@ -155,9 +202,7 @@ export default function Chat() {
     const key = createCharacterConversation(character.id);
     // Приветствие карточки (JanitorAI-стиль): первый ход принадлежит персонажу.
     // Берём основное first_message или случайный альтернативный greeting.
-    const alts = Array.isArray(character.alt_greetings) ? character.alt_greetings : [];
-    const greeting =
-      (character.first_message?.trim() || alts.filter(Boolean)[0] || '').trim();
+    const greeting = greetingFor(character);
     const seeded = greeting ? [msg('assistant', greeting)] : [];
     if (seeded.length > 0) saveConversation(key, { messages: seeded, modelId: '' });
     setConvKey(key);
@@ -273,13 +318,16 @@ export default function Chat() {
       // пользовательский текст не теряется, можно сразу доправить и послать заново.
       setDraft(text);
       saveDraft(convKey, text);
+      const message = e instanceof Error ? e.message : String(e);
       setError(
         e instanceof ChatPaymentError
           ? t.chat.notEnough(e.need)
-          : providerErrorMessage(e, t.chat.unknownError),
+          : /not configured|ключ провайдера не настроен/i.test(message)
+            ? t.chat.notConnected
+            : providerErrorMessage(e, t.chat.unknownError),
       );
     } finally {
-      // Прокси уже списал/вернул квоту — подтягиваем новый кошелёк.
+      // Прокси уже списал/вернул Y-бюджет — подтягиваем новый кошелёк.
       void refresh();
       setThinking(false);
       thinkingRef.current = false;
@@ -301,8 +349,8 @@ export default function Chat() {
     );
   };
 
-  /** Взрослая модель доступна только при включённом режиме 18+. */
-  const modelAllowed = (m: StudioModel) => m.rating === 'sfw' || adult;
+  /** Взрослая модель — только при 18+, платная — только на своём тарифе. */
+  const modelAllowed = (m: StudioModel) => isChatModelAvailable(m, plan, adult);
   const activeAllowed = () => {
     const m = models.find((x) => x.id === modelId);
     return !m || modelAllowed(m);
@@ -320,8 +368,10 @@ export default function Chat() {
   }
 
   if (view.kind === 'conversation') {
-    const visibleModels = models.filter(modelAllowed);
-    const selectedModel = models.find((m) => m.id === modelId);
+    // Показываем и закрытые тарифом модели: в меню у них замок с названием
+    // подписки. 18+ по-прежнему скрыты без взрослого режима.
+    const visibleModels = models.filter((m) => m.rating === 'sfw' || adult);
+    const selectedModel = models.find((m) => m.id === modelId && modelAllowed(m));
     const messageCost = selectedModel ? priceForModel(selectedModel, plan) : chat.costY;
     return (
       <ConversationView
@@ -345,6 +395,8 @@ export default function Chat() {
         chatFreeLeft={chat.freeLeft}
         chatFreeTotal={chat.freeTotal}
         chatCostY={messageCost}
+        claim={claim}
+        onClaim={claimBonus}
         canClear={messages.length > 0 && !thinking}
         onClearRequest={() => setConfirmClear(true)}
         onClearConfirm={clearCurrentConversation}
@@ -411,7 +463,7 @@ export default function Chat() {
         ) : filtered.length === 0 ? (
           <RosterEmpty text={filter === 'all' ? t.chat.emptyRoster : t.chat.emptyFilter} />
         ) : (
-          <div className="grid sm:grid-cols-2 gap-4">
+          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 sm:gap-3 lg:grid-cols-4">
             {filtered.map((c) => (
               <RosterCard
                 key={c.id}

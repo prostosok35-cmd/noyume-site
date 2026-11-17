@@ -12,17 +12,29 @@ export interface ModelNote {
 
 export const MODEL_NOTES: Record<string, ModelNote> = {
   // ── Ofox: чат ─────────────────────────────────────────────────────────
-  'openai/gpt-6-luna': {
-    ru: 'Быстрый и очень дешёвый универсал: хорошо держит персонажа',
-    en: 'Fast, very cheap all-rounder that stays in character',
+  'openai/gpt-6.1-terra': {
+    ru: 'Новый дешёвый универсал: быстро, ровно и хорошо держит персонажа',
+    en: 'New budget all-rounder: fast, steady and stays in character',
   },
-  'anthropic/claude-haiku-5.5': {
+  'openai/gpt-6.1-sol': {
+    ru: 'Старший GPT-6.1: сложные сцены и длинная логика',
+    en: 'Bigger GPT-6.1: complex scenes and long reasoning',
+  },
+  'anthropic/claude-sonnet-5.5': {
     ru: 'Живая речь и аккуратные эмоции, миллион токенов контекста',
     en: 'Natural voice and careful emotion, 1M context',
+  },
+  'google/gemini-3.8-flash': {
+    ru: 'Быстрый и очень длинный контекст — удобно для долгих RP',
+    en: 'Fast with a very long context — good for long RP',
   },
   'qwen/qwen3.8-flash': {
     ru: 'Самый дешёвый в каталоге, годится для быстрых реплик',
     en: 'Cheapest in the catalog, fine for quick replies',
+  },
+  'qwen/qwen3.8-max': {
+    ru: 'Флагман Qwen: сложные диалоги и длинная память',
+    en: 'Qwen flagship: complex dialogue and long memory',
   },
   'z-ai/glm-5.3-flash': {
     ru: 'Ровный RP-стиль и хороший русский за копейки',
@@ -33,16 +45,28 @@ export const MODEL_NOTES: Record<string, ModelNote> = {
     en: 'Built for characters: personality, tone, improvisation',
   },
   'deepseek/deepseek-v4.1-flash': {
-    ru: 'Умнее базовых, любит рассуждать — одна реплика = 2 единицы',
-    en: 'Smarter than the basics, likes to reason — one reply = 2 units',
+    ru: 'Умнее базовых, любит рассуждать — хорош для сложных сцен',
+    en: 'Smarter than the basics, likes to reason — good for complex scenes',
+  },
+  'deepseek/deepseek-v4.1-flash-1017': {
+    ru: 'Свежая версия V4.1 Flash: та же цена, лучше держит длинную сцену',
+    en: 'Fresh V4.1 Flash build: same price, steadier over long scenes',
   },
   'minimax/minimax-m3': {
-    ru: 'Флагман для сложных сцен и длинной памяти — 3 единицы за реплику',
-    en: 'Flagship for complex scenes and long memory — 3 units per reply',
+    ru: 'Флагман для сложных сцен и длинной памяти',
+    en: 'Flagship for complex scenes and long memory',
+  },
+  'x-ai/grok-4.1-fast': {
+    ru: 'Базовая Grok: 2M контекста, быстрая и дешёвая',
+    en: 'Base Grok: 2M context, fast and cheap',
   },
   'x-ai/grok-4.6': {
-    ru: 'Флагман xAI: сильная логика и следование персонажу — 2 единицы за реплику',
-    en: 'xAI flagship: strong reasoning and character adherence — 2 units per reply',
+    ru: 'Предыдущий флагман xAI: сильная логика, характер и длинный контекст',
+    en: 'Previous xAI flagship: strong reasoning, character and long context',
+  },
+  'x-ai/grok-4.7': {
+    ru: 'Флагман xAI: сильная логика и следование персонажу',
+    en: 'xAI flagship: strong reasoning and character adherence',
   },
 
   // ── Ofox: картинки и видео ────────────────────────────────────────────
@@ -111,6 +135,14 @@ export const MODEL_NOTES: Record<string, ModelNote> = {
   'velvet-render-v5': {
     ru: 'Фотореализм с живой кожей и светом — 3 единицы',
     en: 'Photoreal skin and light — 3 units',
+  },
+  'image-gpt-v3.7': {
+    ru: 'Новее 3.6: сложные правки и до 7 референсов',
+    en: 'Newer than 3.6: complex edits and up to 7 references',
+  },
+  'gpt-image-nsfw-2.7': {
+    ru: '18+ редактор: сложные инструкции, до 2 референсов',
+    en: '18+ editor: complex instructions, up to 2 references',
   },
   'studio-vision-3.8': {
     ru: 'Новее 3.6: естественный свет и точное следование промпту',

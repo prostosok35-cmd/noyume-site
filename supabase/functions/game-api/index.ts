@@ -18,9 +18,9 @@ import { createClient, type SupabaseClient } from "npm:@supabase/supabase-js@2.5
  * Когда появится вход через Telegram, здесь будет user_id — таблицы уже
  * готовы, меняется только источник owner_key.
  *
- * Бустеры: 1Y → ×2, 2Y → ×3, 5Y → ×5. Y списывает клиент (кошелёк пока в
- * localStorage), поэтому покупка валюты не проверяема на сервере; уровень
- * буста при этом фиксирует SQL и подделать множитель нельзя.
+ * Бустеры: 1Y → ×2, 2Y → ×3, 5Y → ×5. Y списывает эта функция через
+ * wallet_spend_amount, а при сбое game_boost возвращает по квитанции:
+ * прямой вызов game_boost из консоли больше не даёт бустер бесплатно.
  */
 
 const corsHeaders = {
@@ -35,7 +35,7 @@ const OWNER_KEY_RE = /^[A-Za-z0-9_-]{8,128}$/;
 /** Максимум тапов за один вызов: клиент шлёт пачки, а не по одному. */
 const MAX_TAPS_PER_CALL = 25;
 
-/** Витрина бустеров. costY списывается на клиенте, multiplier — в SQL. */
+/** Витрина бустеров. costY списывает сервер, multiplier фиксирует SQL. */
 const BOOSTS = [
   { level: 1, costY: 1, multiplier: 2, label: "×2" },
   { level: 2, costY: 2, multiplier: 3, label: "×3" },
@@ -55,6 +55,51 @@ function jsonResponse(body: unknown, status = 200): Response {
 
 function errorResponse(message: string, status = 400): Response {
   return jsonResponse({ error: message }, status);
+}
+
+/** IP вызывающего; Supabase/Cloudflare перезаписывают эти заголовки снаружи. */
+function clientIp(req: Request): string {
+  const cf = req.headers.get("cf-connecting-ip")?.trim();
+  if (cf) return cf;
+  const forwarded = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim();
+  if (forwarded) return forwarded;
+  return req.headers.get("x-real-ip")?.trim() || "";
+}
+
+/** Бустер создаёт кошелёк только в пределах IP/дневного лимита новых. */
+async function guardWalletBootstrap(
+  admin: SupabaseClient,
+  req: Request,
+  owner: string,
+): Promise<Response | null> {
+  const ip = clientIp(req);
+  if (!ip) return errorResponse("Не удалось определить IP для создания кошелька.", 400);
+  const { data, error } = await admin.rpc("wallet_guard_bootstrap", {
+    p_device: owner,
+    p_ip: ip,
+  });
+  if (error) {
+    console.error("wallet_guard_bootstrap:", error.message);
+    return errorResponse(
+      "Лимит кошельков недоступен: примените миграцию 20261114150000_wallet_bootstrap_limits.sql.",
+      503,
+    );
+  }
+  const row = (Array.isArray(data) ? data[0] : data) as
+    | { ok?: boolean; reason?: string }
+    | null;
+  if (row?.ok === true) return null;
+
+  const reason = row?.reason;
+  const message = reason === "global_limit"
+    ? "Дневной лимит новых кошельков исчерпан. Попробуй завтра."
+    : reason === "ip_limit"
+      ? "Слишком много новых кошельков с этого адреса. Попробуй позже."
+      : "Не удалось создать кошелёк. Попробуй позже.";
+  return jsonResponse(
+    { error: message, code: "wallet_bootstrap_limit", reason: reason ?? null },
+    reason === "no_ip" || reason === "bad_device" ? 400 : 429,
+  );
 }
 
 interface GameRequest {
@@ -188,28 +233,79 @@ Deno.serve(async (req: Request) => {
 
     if (body.action === "boost") {
       const level = Math.floor(Number(body.level));
-      if (!Number.isFinite(level) || level < 1 || level > 3) {
-        return errorResponse("Invalid level", 400);
+      const boost = BOOSTS.find((b) => b.level === level);
+      if (!boost) return errorResponse("Invalid level", 400);
+
+      // Новый кошелёк — только в пределах IP/дневного лимита.
+      const walletDenied = await guardWalletBootstrap(admin, req, owner);
+      if (walletDenied) return walletDenied;
+
+      // Списываем ДО game_boost: прямой RPC больше не даёт бустер бесплатно.
+      const { data: spent, error: spendError } = await admin.rpc("wallet_spend_amount", {
+        p_device: owner,
+        p_amount: boost.costY,
+        p_reason: `игра: бустер ×${boost.multiplier}`,
+      });
+      if (spendError) {
+        return errorResponse("Кошелёк недоступен — примените миграцию 20261114130000", 503);
       }
+      const charge = (Array.isArray(spent) ? spent[0] : spent) as
+        | { ok?: boolean; need?: number; spendId?: number; costY?: number; snapshot?: unknown }
+        | null;
+      if (!charge || charge.ok !== true) {
+        return jsonResponse(
+          {
+            error: "Не хватает Y — пополни баланс.",
+            code: "insufficient_funds",
+            need: Number(charge?.need) || 0,
+            wallet: charge?.snapshot ?? null,
+          },
+          402,
+        );
+      }
+      const spendId = Number(charge.spendId) || 0;
+      if (!spendId) return errorResponse("Кошелёк не выдал квитанцию списания", 503);
+
+      const refund = async (reason: string): Promise<unknown> => {
+        const { data, error } = await admin.rpc("wallet_refund", {
+          p_device: owner,
+          p_spend_id: spendId,
+          p_reason: reason,
+        });
+        if (error) return null;
+        const row = (Array.isArray(data) ? data[0] : data) as
+          | { ok?: boolean; snapshot?: unknown }
+          | null;
+        return row?.ok === true ? row.snapshot ?? null : null;
+      };
 
       const { data, error } = await admin.rpc("game_boost", {
         p_owner: owner,
         p_level: level,
       });
-      if (error) return errorResponse(error.message, 500);
+      if (error) {
+        const wallet = await refund("игра: ошибка бустера");
+        return jsonResponse(
+          { error: error.message, refunded: true, wallet },
+          500,
+        );
+      }
 
       const row = (Array.isArray(data) ? data[0] : data) as
         | { boost_level: number; multiplier: number }
         | null;
 
       // Уровни покупаются строго по порядку: если SQL не поднял уровень,
-      // значит его уже купили или пытаются перескочить.
+      // значит его уже купили или пытаются перескочить — Y возвращаем.
       if ((row?.boost_level ?? 0) !== level) {
+        const wallet = await refund("игра: бустер не применён");
         return jsonResponse(
           {
             error: "Booster not applied",
             boostLevel: row?.boost_level ?? 0,
             multiplier: row?.multiplier ?? 1,
+            refunded: true,
+            wallet,
           },
           409,
         );
@@ -218,6 +314,8 @@ Deno.serve(async (req: Request) => {
       return jsonResponse({
         boostLevel: row!.boost_level,
         multiplier: row!.multiplier,
+        spentY: Number(charge.costY) || boost.costY,
+        wallet: charge.snapshot ?? null,
       });
     }
 

@@ -9,6 +9,7 @@ import {
   Image as ImageIcon,
   RefreshCw,
   Wallet,
+  Pencil,
 } from 'lucide-react';
 import { useYume } from '@/context/YumeContext';
 import { useAdultMode } from '@/context/AdultModeContext';
@@ -25,6 +26,7 @@ import {
   generateSpeechViaProxy,
   generateVideoViaProxy,
   priceForModel,
+  ProxyPaymentError,
   studioModelLabel,
   visibleStudioModels,
   type StudioKind,
@@ -41,8 +43,8 @@ import { PLANS, discountPercent, isModelAllowed } from '@/constants/economy';
  * справа — параметры, цена до нажатия и результат.
  * Цена = базовая цена модели × разрешение − скидка тарифа, но не ниже
  * безубыточной (себестоимость × 1.15). Для quote-моделей (видео/музыка)
- * цену с наценкой тарифа считает сервер. Списание через useYume, при ошибке —
- * refund.
+ * цену с наценкой тарифа считает сервер. Y списывает ai-proxy до вызова
+ * провайдера; при сбое он же возвращает их по квитанции.
  */
 
 const RATIOS = [
@@ -79,7 +81,7 @@ const VIDEO_ASPECT = '16:9';
 const AUDIO_SECONDS = 15;
 
 export default function Generate() {
-  const { balance, spend, refund, plan } = useYume();
+  const { balance, plan } = useYume();
   const { adult } = useAdultMode();
   const { t } = useLang();
   const { navigate } = useRouter();
@@ -149,11 +151,15 @@ export default function Generate() {
   /** Цену этих единиц знает только провайдер — берём quote до списания. */
   const needsQuote = model?.price_unit === 'video-quote' || model?.price_unit === 'audio-quote';
   // Quote-модели: сервер отдаёт уже готовую цену с наценкой тарифа (не ниже
-  // себестоимости), поэтому скидку второй раз не применяем.
+  // себестоимости), поэтому скидку второй раз не применяем. Для TTS цена
+  // считается за 200 символов — ровно так же, как её списывает ai-proxy.
+  const ttsMult = Math.max(1, Math.ceil(prompt.trim().length / 200));
+  const priceUnits =
+    model?.kind === 'tts' ? ttsMult : model?.kind === 'image' ? resolutionMult : 1;
   const priceY = model
     ? needsQuote
       ? quoteY
-      : priceForModel(model, plan, resolutionMult)
+      : priceForModel(model, plan, priceUnits)
     : null;
   const missing = priceY !== null && balance < priceY ? priceY - balance : 0;
 
@@ -203,14 +209,7 @@ export default function Generate() {
     setError(null);
     setBusy(true);
     busyRef.current = true;
-    // Квитанция списания: возврат возможен только по ней, сумму сервер помнит.
-    let spendId: number | null = null;
     try {
-      spendId = await spend(priceY, `студия: ${studioModelLabel(model)}`);
-      if (spendId === null) {
-        setError(t.gen.notEnough(missing));
-        return;
-      }
       let url: string;
       if (model.kind === 'image' || model.kind === 'image-edit') {
         url = await generateImageViaProxy(model, prompt.trim(), sizeFor(resolution, ratio));
@@ -259,8 +258,11 @@ export default function Generate() {
         });
       }
     } catch (e) {
-      if (spendId !== null) void refund(spendId, `студия: ошибка — ${studioModelLabel(model)}`);
-      setError(providerErrorMessage(e, t.gen.unknownError));
+      setError(
+        e instanceof ProxyPaymentError
+          ? t.gen.notEnough(e.need)
+          : providerErrorMessage(e, t.gen.unknownError),
+      );
     } finally {
       setBusy(false);
       busyRef.current = false;
@@ -325,6 +327,14 @@ export default function Generate() {
                 </button>
               ))}
             </div>
+            {/* Правка фото — отдельный экран: здесь только генерация. */}
+            <button
+              onClick={() => navigate('edit')}
+              className="mt-2 w-full inline-flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl text-sm font-medium border border-white/10 text-graphite-300 hover:text-white hover:border-yume-400/40 hover:bg-yume-500/10 transition-all"
+            >
+              <Pencil size={15} />
+              {t.gen.edit.link}
+            </button>
           </div>
 
           {loadError ? (

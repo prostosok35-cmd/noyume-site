@@ -16,6 +16,7 @@ import {
   type Pack,
   type FullCollection,
   type Artwork,
+  type ProductAttribute,
 } from '@/data/content';
 
 /**
@@ -98,6 +99,8 @@ interface DbProduct {
   price: number | string;
   delivery_quality: string;
   is_collection: boolean;
+  is_adult: boolean;
+  attributes: ProductAttribute[] | null;
   sort_order: number;
   created_at: string;
 }
@@ -191,7 +194,7 @@ async function loadCatalog(): Promise<CatalogSnapshot> {
       ),
       fetchAllRows<DbProduct>(
         'products',
-        'id, character_id, name, description, cover_url, price, delivery_quality, is_collection, sort_order, created_at',
+        'id, character_id, name, description, cover_url, price, delivery_quality, is_collection, is_adult, attributes, sort_order, created_at',
         ['character_id', 'sort_order', 'id'],
       ),
       // Порядок ссылок задаёт админка (sort_order), поэтому читаем его же.
@@ -291,6 +294,8 @@ async function loadCatalog(): Promise<CatalogSnapshot> {
         cover: mediaUrl(p.cover_url) || previewUrls[0] || deliveryUrls[0] || '',
         description: p.description ?? '',
         gallery: previewUrls,
+        isAdult: Boolean(p.is_adult),
+        attributes: Array.isArray(p.attributes) ? p.attributes : [],
       };
     });
 
@@ -302,6 +307,7 @@ async function loadCatalog(): Promise<CatalogSnapshot> {
       packIds: includedProductIds.get(p.id) ?? [],
       price: toPrice(p.price),
       quality: p.delivery_quality === '4k' ? '4K' : 'Stock',
+      attributes: Array.isArray(p.attributes) ? p.attributes : [],
     }));
 
     const charCover =
@@ -320,6 +326,7 @@ async function loadCatalog(): Promise<CatalogSnapshot> {
     collections.push(...charCollections);
   }
 
+  const productById = new Map(dbProducts.map((p) => [p.id, p]));
   const artworks: Artwork[] = [];
   for (const c of sortedChars) {
     const charImages = imagesByCharacter.get(c.id) ?? [];
@@ -334,6 +341,7 @@ async function loadCatalog(): Promise<CatalogSnapshot> {
         aspect: 'portrait',
         packId: previewProductId,
         isPreview: Boolean(previewProductId),
+        isAdult: Boolean(previewProductId && productById.get(previewProductId)?.is_adult),
         createdAt: img.created_at,
       });
     });

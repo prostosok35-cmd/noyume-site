@@ -1,5 +1,6 @@
 import type { Artwork } from '@/data/content';
 import { useLang } from '@/context/LanguageContext';
+import { useAdultMode } from '@/context/AdultModeContext';
 import { Download, Package } from 'lucide-react';
 import SmartImage from './SmartImage';
 
@@ -10,6 +11,9 @@ interface ArtworkCardProps {
 
 export default function ArtworkCard({ artwork, onClick }: ArtworkCardProps) {
   const { t } = useLang();
+  const { adult } = useAdultMode();
+  // Превью 18+ пака не показываем в общей ленте без взрослого режима.
+  if (artwork.isAdult && !adult) return null;
   const aspectClass =
     artwork.aspect === 'portrait'
       ? 'aspect-[3/4]'

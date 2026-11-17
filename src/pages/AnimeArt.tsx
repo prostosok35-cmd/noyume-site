@@ -3,6 +3,7 @@ import type { ArtFilterCategory, ArtCategory } from '@/data/content';
 import { useRouter } from '@/router/Router';
 import { useLang } from '@/context/LanguageContext';
 import { useCatalog } from '@/context/CatalogContext';
+import { useAdultMode } from '@/context/AdultModeContext';
 import ArtworkCard from '@/components/ArtworkCard';
 
 /** «Latest» — лента свежих загрузок, а не отдельная категория в БД. */
@@ -13,6 +14,9 @@ export default function AnimeArt() {
   const { t } = useLang();
   // Арты из БД: всё, что загружено в админке, видно здесь без пересборки.
   const { artworks, loading } = useCatalog();
+  const { adult } = useAdultMode();
+  // Превью 18+ паков не участвуют в ленте без подтверждённого возраста.
+  const visibleArtworks = artworks.filter((a) => !a.isAdult || adult);
   const [filter, setFilter] = useState<ArtFilterCategory>('All');
   const scrollRef = useRef<HTMLDivElement>(null);
 
@@ -36,16 +40,16 @@ export default function AnimeArt() {
 
   // Пустые категории не показываем: фильтр, за которым ничего нет, только путает.
   const availableFilters = filters.filter((f) => {
-    if (f === 'All' || f === 'Latest') return artworks.length > 0;
-    return artworks.some((a) => a.category === f);
+    if (f === 'All' || f === 'Latest') return visibleArtworks.length > 0;
+    return visibleArtworks.some((a) => a.category === f);
   });
 
   const filtered =
     filter === 'All'
-      ? artworks
+      ? visibleArtworks
       : filter === 'Latest'
-      ? artworks.slice(0, LATEST_LIMIT)
-      : artworks.filter((a) => a.category === (filter as ArtCategory));
+      ? visibleArtworks.slice(0, LATEST_LIMIT)
+      : visibleArtworks.filter((a) => a.category === (filter as ArtCategory));
 
   return (
     <div className="relative z-10 px-3 sm:px-5 lg:px-7 pt-24 pb-12">

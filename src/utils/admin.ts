@@ -1,4 +1,5 @@
 import supabase from '@/utils/supabase';
+import type { ProductAttribute } from '@/data/content';
 import { prepareImageUpload } from '@/utils/imageFile';
 import { CATALOG_CHANGED_EVENT } from '@/context/CatalogContext';
 
@@ -120,6 +121,10 @@ export interface ProductRow {
   currency: string;
   delivery_quality: 'stock' | '4k';
   is_collection: boolean;
+  /** 18+ пак: обложка и превью не показываются без взрослого режима. */
+  is_adult: boolean;
+  /** Характеристики товара (формируются в админке). */
+  attributes: ProductAttribute[] | null;
   is_active: boolean;
   sort_order: number;
   created_at: string;
@@ -147,7 +152,8 @@ export interface ChatCharacterRow {
   avatar_url: string | null;
   category: 'sfw' | 'adult';
   description: string | null;
-  system_prompt: string;
+  /** Только для админки: публичному клиенту колонка не выдаётся. */
+  system_prompt?: string;
   /** Карточка JanitorAI-стиля. */
   personality: string | null;
   scenario: string | null;
@@ -326,11 +332,17 @@ export async function fetchProductsByCharacter(characterId: string): Promise<Pro
   return (data || []) as ProductRow[];
 }
 
-/** Публичный ростер чат-персонажей (запрет на неактивные — через RLS). */
+/**
+ * Публичный ростер чат-персонажей (запрет на неактивные — через RLS).
+ * Явный список колонок, а не `*`: system_prompt остаётся серверным,
+ * его читает только ai-proxy с service_role.
+ */
 export async function fetchChatCharacters(): Promise<ChatCharacterRow[]> {
   const { data, error } = await supabase
     .from('chat_characters')
-    .select('*')
+    .select(
+      'id, world_id, name, tagline, avatar_url, category, description, personality, scenario, first_message, alt_greetings, example_dialogue, spontaneity, mood, unexpected_chance, sort_order, is_active, created_at, updated_at'
+    )
     .order('sort_order', { ascending: true });
   if (error) throw error;
   return (data || []) as ChatCharacterRow[];

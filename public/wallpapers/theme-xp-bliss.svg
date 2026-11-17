@@ -1,0 +1,73 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1920 1080" preserveAspectRatio="xMidYMid slice">
+  <!-- Обои темы Windows XP: «Bliss»-пейзаж — небо, облака и зелёный холм.
+       Рисуем сами, чтобы тема не зависела от лицензионной фотографии. -->
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0b4ea2"/>
+      <stop offset="0.42" stop-color="#2f7fd4"/>
+      <stop offset="0.72" stop-color="#79b8ec"/>
+      <stop offset="1" stop-color="#cfe6f7"/>
+    </linearGradient>
+    <radialGradient id="sun" cx="50%" cy="50%">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.85"/>
+      <stop offset="0.45" stop-color="#eaf6ff" stop-opacity="0.28"/>
+      <stop offset="1" stop-color="#eaf6ff" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="hillFar" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#8fc95a"/>
+      <stop offset="1" stop-color="#5d9a35"/>
+    </linearGradient>
+    <linearGradient id="hillNear" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#77b845"/>
+      <stop offset="0.55" stop-color="#4e8a2c"/>
+      <stop offset="1" stop-color="#2f5c1c"/>
+    </linearGradient>
+    <linearGradient id="hillShade" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3f7524" stop-opacity="0"/>
+      <stop offset="1" stop-color="#1f3f12" stop-opacity="0.55"/>
+    </linearGradient>
+    <filter id="soft" x="-20%" y="-20%" width="140%" height="140%">
+      <feGaussianBlur stdDeviation="18"/>
+    </filter>
+    <filter id="soft2" x="-20%" y="-20%" width="140%" height="140%">
+      <feGaussianBlur stdDeviation="7"/>
+    </filter>
+  </defs>
+
+  <rect width="1920" height="1080" fill="url(#sky)"/>
+  <circle cx="330" cy="120" r="420" fill="url(#sun)"/>
+
+  <!-- Перистые облака -->
+  <g fill="#ffffff" filter="url(#soft)" opacity="0.7">
+    <ellipse cx="420" cy="205" rx="260" ry="46"/>
+    <ellipse cx="560" cy="235" rx="190" ry="34"/>
+    <ellipse cx="1180" cy="170" rx="300" ry="52"/>
+    <ellipse cx="1400" cy="205" rx="200" ry="36"/>
+    <ellipse cx="880" cy="300" rx="230" ry="30" opacity="0.6"/>
+  </g>
+  <g fill="#ffffff" filter="url(#soft2)" opacity="0.35">
+    <ellipse cx="250" cy="360" rx="180" ry="22"/>
+    <ellipse cx="1520" cy="330" rx="210" ry="26"/>
+  </g>
+
+  <!-- Дальний холм -->
+  <path d="M0 690 C 240 600 430 618 640 660 C 880 708 1080 640 1300 646 C 1540 652 1720 706 1920 676 L1920 1080 L0 1080 Z" fill="url(#hillFar)"/>
+  <!-- Ближний холм -->
+  <path d="M0 812 C 260 706 470 742 700 800 C 940 862 1150 792 1390 806 C 1620 820 1790 880 1920 846 L1920 1080 L0 1080 Z" fill="url(#hillNear)"/>
+  <path d="M0 812 C 260 706 470 742 700 800 C 940 862 1150 792 1390 806 C 1620 820 1790 880 1920 846 L1920 1080 L0 1080 Z" fill="url(#hillShade)"/>
+
+  <!-- Блик по гребню -->
+  <path d="M0 812 C 260 706 470 742 700 800 C 940 862 1150 792 1390 806 C 1620 820 1790 880 1920 846"
+        fill="none" stroke="#c8ef9a" stroke-opacity="0.35" stroke-width="3"/>
+  <!-- Травинки на переднем плане -->
+  <g stroke="#1d3d11" stroke-opacity="0.5" stroke-width="2" stroke-linecap="round">
+    <path d="M120 1040 q10 -46 4 -74"/><path d="M150 1052 q16 -40 10 -66"/>
+    <path d="M182 1038 q-8 -44 -18 -62"/><path d="M330 1056 q14 -38 6 -60"/>
+    <path d="M520 1042 q-10 -40 -22 -54"/><path d="M760 1058 q12 -42 2 -64"/>
+    <path d="M1010 1044 q-12 -36 -24 -50"/><path d="M1320 1056 q14 -40 4 -62"/>
+    <path d="M1600 1042 q-10 -36 -20 -52"/><path d="M1810 1058 q12 -42 2 -62"/>
+  </g>
+
+  <!-- Виньетка, чтобы интерфейс читался поверх -->
+  <rect width="1920" height="1080" fill="#04122b" opacity="0.16"/>
+</svg>

@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import { AppearanceProvider } from '@/context/AppearanceContext';
 import { LanguageProvider } from '@/context/LanguageContext';
 import { YumeProvider } from '@/context/YumeContext';
@@ -10,6 +10,8 @@ import ErrorBoundary from '@/components/ErrorBoundary';
 import Navbar from '@/components/Navbar';
 import Footer from '@/components/Footer';
 import AppearancePanel from '@/components/AppearancePanel';
+import ThemeChrome from '@/components/ThemeChrome';
+import AgeGate from '@/components/AgeGate';
 import { useReveal } from '@/hooks/useReveal';
 import Home from '@/pages/Home';
 import AnimeArt from '@/pages/AnimeArt';
@@ -22,6 +24,7 @@ import Projects from '@/pages/Projects';
 import Support from '@/pages/Support';
 import Admin from '@/pages/Admin';
 import Generate from '@/pages/Generate';
+import PhotoEdit from '@/pages/PhotoEdit';
 import Chat from '@/pages/Chat';
 import Game from '@/pages/Game';
 import Settings from '@/pages/Settings';
@@ -31,27 +34,6 @@ function AppContent() {
   const [appearanceOpen, setAppearanceOpen] = useState(false);
 
   useReveal();
-
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      const elements = document.querySelectorAll('.reveal:not(.is-visible)');
-      elements.forEach((el) => {
-        const observer = new IntersectionObserver(
-          (entries) => {
-            entries.forEach((entry) => {
-              if (entry.isIntersecting) {
-                entry.target.classList.add('is-visible');
-                observer.unobserve(entry.target);
-              }
-            });
-          },
-          { threshold: 0.1, rootMargin: '0px 0px -50px 0px' }
-        );
-        observer.observe(el);
-      });
-    }, 50);
-    return () => clearTimeout(timer);
-  }, [route]);
 
   const renderPage = () => {
     switch (route) {
@@ -67,6 +49,8 @@ function AppContent() {
         return <PackDetail packId={params.id} />;
       case 'generate':
         return <Generate />;
+      case 'edit':
+        return <PhotoEdit />;
       case 'chat':
         return <Chat />;
       case 'game':
@@ -91,6 +75,8 @@ function AppContent() {
   return (
     <>
       <Background />
+      <ThemeChrome onOpenAppearance={() => setAppearanceOpen(true)} />
+      <AgeGate />
       <Navbar onOpenAppearance={() => setAppearanceOpen(true)} />
       <main className="relative z-10 min-h-screen">
         {/* Ошибка страницы не должна гасить весь сайт в чёрный экран. */}

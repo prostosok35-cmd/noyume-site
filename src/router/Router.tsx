@@ -15,6 +15,7 @@ type Route =
   | 'character'
   | 'pack-detail'
   | 'generate'
+  | 'edit'
   | 'chat'
   | 'game'
   | 'settings'
@@ -56,6 +57,7 @@ function parseHash(): { route: Route; params: Record<string, string> } {
     return { route: 'character', params: { characterId: segments[1] } };
   }
   if (segments[0] === 'generate') return { route: 'generate', params };
+  if (segments[0] === 'edit') return { route: 'edit', params };
   if (segments[0] === 'chat') return { route: 'chat', params };
   if (segments[0] === 'game') return { route: 'game', params };
   if (segments[0] === 'projects') return { route: 'projects', params };

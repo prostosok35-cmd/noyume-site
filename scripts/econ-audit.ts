@@ -30,11 +30,10 @@ import {
 import { modelCost, type ModelCost } from '../src/constants/modelCosts';
 
 /**
- * Сервер режет историю чата до 24 реплик / 12 000 символов, а в прайсе
- * себестоимость сообщения — «1K входа + 500 выхода». Отсюда множитель на
- * реальный запрос: ~3K входа + 600 выхода.
+ * `modelCosts.ts` для чата уже хранит себестоимость худшего сценария
+ * (10K входа + 1.2K выхода). Поэтому множитель не нужен: 1.0.
  */
-const CHAT_CTX_FACTOR = 1.9;
+const CHAT_CTX_FACTOR = 1.0;
 
 interface Row {
   provider: string;
@@ -104,6 +103,7 @@ console.log('─'.repeat(86));
 const priced: Array<{ row: Row; cost: ModelCost; perY: number }> = [];
 
 for (const row of rows) {
+  if (!row.active) continue;
   const cost = modelCost(row.provider, row.api_id);
   if (!cost) continue;
   if (row.price_unit === 'video-quote' || row.price_unit === 'audio-quote') continue;
@@ -112,7 +112,9 @@ for (const row of rows) {
   const usd = cost.unit === 'message' ? cost.usd * CHAT_CTX_FACTOR : cost.usd;
   const margin = marginRatio(row.price_y, usd) ?? 0;
   const floor = breakEvenForCost(usd);
-  const bad = margin < 1 + MIN_MARGIN;
+  // Цена ниже безубыточной — это убыток даже при «нормальной» марже от
+  // розничного Y: на большом паке Pro Y продаётся дешевле, чем заложено.
+  const bad = margin < 1 + MIN_MARGIN || row.price_y < floor;
   if (bad) failures += 1;
   priced.push({ row, cost, perY: rubCost(usd) / row.price_y });
 
@@ -140,10 +142,10 @@ const chatCostUsd = (r: Row) => (modelCost(r.provider, r.api_id)?.usd ?? 0) * CH
 const chatRub = (r: Row) => rubCost(chatCostUsd(r));
 
 /**
- * Квота — это число сообщений, а себестоимость сообщения зависит от модели:
- * обычная RP-модель ≈ 9 копеек, aion-3.5-mini (флагман Venice) ≈ 26 копеек.
- * Поэтому тариф считаем дважды: по обычному чату (обещание) и по флагману
- * (риск, если квота не различает модели).
+ * Бюджет чата — это Y, а себестоимость реплики зависит от модели: дешёвая
+ * RP-модель ≈ 9 копеек, Claude Sonnet 5.5 на полном контексте ≈ 3 ₽. Реплика
+ * списывает `price_y` модели, поэтому тариф считаем дважды: по дешёвому чату
+ * (обещание) и по флагману (риск).
  */
 const chatSorted = [...chatModels].sort((a, b) => chatRub(a) - chatRub(b));
 const stdChat = chatSorted[0];
@@ -151,8 +153,8 @@ const premiumChat = chatSorted[chatSorted.length - 1];
 
 console.log('\n=== 2. Тарифы: цена против полной выжимки ===\n');
 console.log(`Чат: обычный ${stdChat.api_id} — ${RUB(chatRub(stdChat))}/сообщение, флагман ${premiumChat.api_id} — ${RUB(chatRub(premiumChat))}/сообщение`);
-console.log('(история на сервере уже порезана до 24 реплик / 12k символов — это учтено)\n');
-console.log('тариф  цена  Y/мес  Y(макс)  чат/мес(макс)  флагман/мес  всего(макс)  типичный  вердикт');
+console.log('(история на сервере — до 40 реплик / 24k символов; цена chat-моделей уже включает худший сценарий)\n');
+console.log('тариф  цена  Y/мес  Y(макс)  чат(дешёв.)  флагман(макс)  всего(макс)  типичный  вердикт');
 console.log('─'.repeat(104));
 
 for (const plan of PLAN_ORDER) {
@@ -163,16 +165,19 @@ for (const plan of PLAN_ORDER) {
   const avgPerY = allowed.reduce((s, m) => s + m.perY, 0) / Math.max(1, allowed.length);
 
   const yMax = y * maxPerY;
-  // Флагман занимает price_y единиц квоты, поэтому сообщений за неделю меньше.
+  // Бюджет в Y, реплика списывает price_y модели: budget / price_y реплик.
   const chatMax =
-    ((p.weeklyMessages * WEEKS_PER_MONTH) / Math.max(1, stdChat.price_y)) * chatRub(stdChat);
+    p.weeklyChatY * WEEKS_PER_MONTH * (chatRub(stdChat) / Math.max(1, stdChat.price_y));
   const premiumMax =
-    ((p.weeklyMessages * WEEKS_PER_MONTH) / Math.max(1, premiumChat.price_y)) *
-    chatRub(premiumChat);
-  const totalMax = yMax + chatMax;
-  // Типичный активный: половина Y потрачена, 10% квоты чата.
+    p.weeklyChatY * WEEKS_PER_MONTH * (chatRub(premiumChat) / Math.max(1, premiumChat.price_y));
+  // Худший сценарий: весь бюджет уходит на самую дорогую модель с полным
+  // контекстом. chatMax — успокаивающая оценка на дешёвой модели, premiumMax —
+  // реальный потолок расхода.
+  const totalMax = yMax + premiumMax;
+  // Типичный активный: половина Y потрачена, 10% бюджета чата.
   const totalTyp =
-    y * avgPerY * 0.5 + p.weeklyMessages * WEEKS_PER_MONTH * chatRub(stdChat) * 0.1;
+    y * avgPerY * 0.5 +
+    p.weeklyChatY * WEEKS_PER_MONTH * (chatRub(stdChat) / Math.max(1, stdChat.price_y)) * 0.1;
   const revenue = net(p.prices.month);
   const bad = p.prices.month > 0 && totalMax > revenue;
   if (bad) failures += 1;
@@ -196,18 +201,18 @@ for (const plan of PLAN_ORDER) {
   );
 }
 
-console.log('\nКакую квоту тариф выдерживает (себестоимость ≤ 40% выручки, обычный чат):');
+console.log('\nКакой Y-бюджет чата тариф выдерживает (себестоимость ≤ 40% выручки, обычный чат):');
+const stdRubPerY = chatRub(stdChat) / Math.max(1, stdChat.price_y);
 for (const plan of PLAN_ORDER) {
   const p = PLANS[plan];
   if (p.prices.month === 0) {
-    console.log(`  ${plan.padEnd(5)} — бесплатный, квота ${p.weeklyMessages}/нед = ${RUB(p.weeklyMessages * WEEKS_PER_MONTH * chatRub(stdChat))}/мес маркетинговых расходов`);
+    console.log(`  ${plan.padEnd(5)} — бесплатный, бюджет ${p.weeklyChatY} Y/нед = ${RUB(p.weeklyChatY * WEEKS_PER_MONTH * stdRubPerY)}/мес маркетинговых расходов`);
     continue;
   }
   const budget = net(p.prices.month) * 0.4;
-  const units = Math.floor(budget / (WEEKS_PER_MONTH * chatRub(stdChat)));
-  const msgs = Math.floor(units / Math.max(1, stdChat.price_y));
+  const budgetY = Math.floor(budget / (WEEKS_PER_MONTH * stdRubPerY));
   console.log(
-    `  ${plan.padEnd(5)} — бюджет ${RUB(budget)}, это ${msgs} сообщений/нед (сейчас ${p.weeklyMessages}: ${msgs < p.weeklyMessages ? `на ${(p.weeklyMessages / Math.max(1, msgs)).toFixed(1)}× больше ориентира, но в плюсе` : 'в норме'})`,
+    `  ${plan.padEnd(5)} — бюджет ${RUB(budget)}, это ${budgetY} Y/нед (сейчас ${p.weeklyChatY}: ${budgetY < p.weeklyChatY ? `на ${(p.weeklyChatY / Math.max(1, budgetY)).toFixed(1)}× больше ориентира, но в плюсе` : 'в норме'})`,
   );
 }
 
@@ -239,9 +244,9 @@ for (const pack of Y_PACKS) {
   }
 }
 
-/* ────────────── 4. Чат сверх квоты: сколько платит пользователь ────────────── */
+/* ────────────── 4. Чат сверх бюджета: сколько платит пользователь ────────────── */
 
-console.log('\n=== 4. Чат сверх квоты: цена для пользователя против себестоимости ===\n');
+console.log('\n=== 4. Чат сверх бюджета: цена для пользователя против себестоимости ===\n');
 console.log('модель                                   цена   себест.   наценка');
 console.log('─'.repeat(74));
 for (const r of chatModels) {
@@ -266,7 +271,7 @@ const MARKET: Record<string, string> = {
   edit: '8–15 ₽ (правка у ботов)',
   'voice-200-chars': '3–6 ₽ (озвучка)',
   'music-gen': '15–30 ₽ за трек',
-  message: '0 ₽ в пределах квоты',
+  message: '0 ₽ в пределах бюджета',
 };
 for (const { row } of priced) {
   console.log(

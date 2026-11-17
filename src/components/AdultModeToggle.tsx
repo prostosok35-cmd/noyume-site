@@ -22,7 +22,7 @@ export default function AdultModeToggle() {
     <>
       <button
         onClick={handleClick}
-        className={`p-2.5 rounded-lg border transition-all duration-200 ${
+        className={`p-2 sm:p-2.5 rounded-lg border transition-all duration-200 ${
           adult
             ? 'border-red-400/40 text-red-400 hover:bg-red-400/10'
             : 'border-white/10 text-graphite-300 hover:text-white hover:border-white/20 hover:bg-white/5'

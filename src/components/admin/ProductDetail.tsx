@@ -15,6 +15,7 @@ export default function ProductDetail({ product, character, onBack }: ProductDet
   const [linkedImageIds, setLinkedImageIds] = useState<Set<string>>(new Set());
   const [linkedProductIds, setLinkedProductIds] = useState<Set<string>>(new Set());
   const [previewImageIds, setPreviewImageIds] = useState<Set<string>>(new Set());
+  const [isAdult, setIsAdult] = useState(product.is_adult);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
@@ -113,6 +114,7 @@ export default function ProductDetail({ product, character, onBack }: ProductDet
         sort_order: idx,
       }));
       await adminApi.replaceLinks('product_previews', { product_id: product.id }, previewRecords);
+      await adminApi.update('products', product.id, { is_adult: isAdult });
 
       await fetchAll();
     } catch (err) {
@@ -251,6 +253,24 @@ export default function ProductDetail({ product, character, onBack }: ProductDet
           )}
         </div>
       )}
+
+      {/* 18+ flag: membership/product itself stays, only public covers are gated. */}
+      <div className="mb-6 rounded-xl border border-white/10 bg-graphite-900/50 p-4">
+        <label className="flex items-start gap-3 cursor-pointer select-none">
+          <input
+            type="checkbox"
+            checked={isAdult}
+            onChange={(e) => setIsAdult(e.target.checked)}
+            className="mt-0.5 h-4 w-4 shrink-0 rounded border-white/20 bg-transparent accent-red-500"
+          />
+          <span>
+            <span className="block text-sm font-medium text-white">18+ packs</span>
+            <span className="block text-xs text-graphite-500 mt-0.5">
+              Covers and previews stay hidden until the visitor confirms their age.
+            </span>
+          </span>
+        </label>
+      </div>
 
       <button onClick={handleSave} disabled={saving} className="btn-primary disabled:opacity-50">
         {saving ? 'Saving...' : 'Save Changes'}

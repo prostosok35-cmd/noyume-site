@@ -3,9 +3,11 @@ import { ArrowLeft, Download, Check, Images, Loader2, Lock, Package } from 'luci
 import { useRouter } from '@/router/Router';
 import { useLang } from '@/context/LanguageContext';
 import { useCatalog } from '@/context/CatalogContext';
+import { useAdultMode } from '@/context/AdultModeContext';
 import { rarityStars, rarityInfo, type Rarity } from '@/data/content';
 import { buildFilename, downloadImage } from '@/utils/download';
 import SmartImage from '@/components/SmartImage';
+import AgeConfirmModal from '@/components/AgeConfirmModal';
 
 interface ArtworkDetailProps {
   artworkId: string;
@@ -14,11 +16,13 @@ interface ArtworkDetailProps {
 export default function ArtworkDetail({ artworkId }: ArtworkDetailProps) {
   const { navigate } = useRouter();
   const { t } = useLang();
+  const { adult, enable } = useAdultMode();
   const { artworks, packs, characters, worlds } = useCatalog();
   const artwork = artworks.find((a) => a.id === artworkId);
 
   // Bulk save of all free previews of the artwork's pack: running index + status.
   const [saving, setSaving] = useState<'idle' | 'running' | 'done'>('idle');
+  const [ageOpen, setAgeOpen] = useState(false);
 
   if (!artwork) {
     return (
@@ -28,6 +32,40 @@ export default function ArtworkDetail({ artworkId }: ArtworkDetailProps) {
           <ArrowLeft size={16} />
           {t.artwork.back}
         </button>
+      </div>
+    );
+  }
+
+  if (artwork.isAdult && !adult) {
+    return (
+      <div className="relative z-10 px-4 pt-24 pb-12 max-w-3xl mx-auto">
+        <button onClick={() => navigate('animeart')} className="btn-outline mb-6 text-xs">
+          <ArrowLeft size={14} /> {t.artwork.back}
+        </button>
+        <div className="relative rounded-2xl overflow-hidden border border-white/10 min-h-[360px]">
+          <SmartImage
+            src={artwork.image}
+            alt="18+"
+            fallbackLabel="18+"
+            className="absolute inset-0 w-full h-full object-cover blur-2xl scale-110 opacity-60"
+          />
+          <div className="absolute inset-0 bg-graphite-950/55" />
+          <div className="relative flex flex-col items-center justify-center text-center p-8 min-h-[360px]">
+            <span className="badge bg-red-500/80 text-white border border-red-300/30 mb-3">18+</span>
+            <p className="text-white font-semibold max-w-sm">{t.packs.adultLocked}</p>
+            <button onClick={() => setAgeOpen(true)} className="btn-primary mt-5 text-sm">
+              {t.age.enable}
+            </button>
+          </div>
+        </div>
+        <AgeConfirmModal
+          open={ageOpen}
+          onAccept={() => {
+            enable(true);
+            setAgeOpen(false);
+          }}
+          onClose={() => setAgeOpen(false)}
+        />
       </div>
     );
   }

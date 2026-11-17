@@ -55,7 +55,70 @@ function errorResponse(message: string, status = 400): Response {
   return jsonResponse({ error: message }, status);
 }
 
+function allowedOrigins(): string[] {
+  return (Deno.env.get("ALLOWED_ORIGINS") ?? "")
+    .split(",")
+    .map((s) => s.trim().replace(/\/+$/, ""))
+    .filter(Boolean);
+}
+
+function hostOf(value: string): string | null {
+  try {
+    return new URL(value).host.toLowerCase();
+  } catch {
+    return null;
+  }
+}
+
+/** Не даёт чужой странице дёргать админку через браузер. */
+function originAllowed(req: Request): boolean {
+  const source = req.headers.get("origin") ?? req.headers.get("referer") ?? "";
+  if (!source) return true; // curl/скрипт без Origin: пароль всё равно нужен
+  const host = hostOf(source);
+  if (!host) return false;
+  const hostname = host.split(":")[0];
+  if (hostname === "localhost" || hostname === "127.0.0.1" || hostname === "0.0.0.0") {
+    return true;
+  }
+  const allow = allowedOrigins();
+  if (allow.length === 0 || allow.includes("*")) return true;
+  return allow.some((entry) => {
+    const entryHost = hostOf(entry) ?? entry.toLowerCase();
+    return entryHost === host || entryHost === hostname;
+  });
+}
+
+/** IP вызывающего; Supabase/Cloudflare перезаписывают эти заголовки снаружи. */
+function clientIp(req: Request): string {
+  const cf = req.headers.get("cf-connecting-ip")?.trim();
+  if (cf) return cf;
+  const forwarded = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim();
+  if (forwarded) return forwarded;
+  return req.headers.get("x-real-ip")?.trim() || "";
+}
+
+/** 401 или 429 после неверного пароля — в зависимости от счётчика IP. */
+function authFailureResponse(data: unknown): Response {
+  const row = (Array.isArray(data) ? data[0] : data) as
+    | { allowed?: boolean; retryAfter?: number; attemptsLeft?: number }
+    | null;
+  if (row?.allowed === false) {
+    return jsonResponse(
+      {
+        error: "Слишком много неверных попыток. Попробуй позже.",
+        code: "admin_locked",
+        retryAfter: Number(row.retryAfter) || 0,
+      },
+      429,
+    );
+  }
+  return jsonResponse({ error: "Unauthorized", code: "admin_unauthorized" }, 401);
+}
+
 Deno.serve(async (req: Request) => {
+  if (!originAllowed(req)) {
+    return errorResponse("Origin not allowed", 403);
+  }
   if (req.method === "OPTIONS") {
     return new Response(null, { status: 200, headers: corsHeaders });
   }
@@ -66,23 +129,54 @@ Deno.serve(async (req: Request) => {
       return errorResponse("Admin password not configured", 500);
     }
 
-    const authHeader = req.headers.get("Authorization");
-    if (!authHeader || !authHeader.startsWith("Bearer ")) {
-      return errorResponse("Unauthorized", 401);
-    }
-    const token = authHeader.replace("Bearer ", "");
-    if (token !== adminPassword) {
-      return errorResponse("Unauthorized", 401);
-    }
-
-    const body: AdminRequest = await req.json();
-    const { action } = body;
-
     const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
     const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
     const admin = createClient(supabaseUrl, serviceRoleKey, {
       auth: { persistSession: false },
     });
+
+    // Сначала блокировка IP, потом сравнение пароля: иначе перебор не ограничен.
+    const ip = clientIp(req);
+    const guard = await admin.rpc("admin_auth_check", { p_ip: ip });
+    if (guard.error) {
+      console.error("admin_auth_check:", guard.error.message);
+      return errorResponse(
+        "Защита админки недоступна: примените миграцию 20261114160000_admin_login_guard.sql.",
+        503,
+      );
+    }
+    const guardRow = (Array.isArray(guard.data) ? guard.data[0] : guard.data) as
+      | { allowed?: boolean; retryAfter?: number }
+      | null;
+    if (guardRow?.allowed === false) {
+      return jsonResponse(
+        {
+          error: "Слишком много неверных попыток. Попробуй позже.",
+          code: "admin_locked",
+          retryAfter: Number(guardRow.retryAfter) || 0,
+        },
+        429,
+      );
+    }
+
+    const authHeader = req.headers.get("Authorization");
+    if (!authHeader || !authHeader.startsWith("Bearer ")) {
+      const fail = await admin.rpc("admin_auth_fail", { p_ip: ip });
+      return authFailureResponse(fail.error ? null : fail.data);
+    }
+    const token = authHeader.replace("Bearer ", "");
+    if (token !== adminPassword) {
+      const fail = await admin.rpc("admin_auth_fail", { p_ip: ip });
+      if (fail.error) console.error("admin_auth_fail:", fail.error.message);
+      return authFailureResponse(fail.error ? null : fail.data);
+    }
+
+    // Верный пароль снимает накопленные неудачи с этого IP.
+    const ok = await admin.rpc("admin_auth_success", { p_ip: ip });
+    if (ok.error) console.error("admin_auth_success:", ok.error.message);
+
+    const body: AdminRequest = await req.json();
+    const { action } = body;
 
     if (action === "list") {
       const { table, filter } = body;

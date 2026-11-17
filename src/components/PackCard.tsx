@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
-import { Download, Images, Unlock } from 'lucide-react';
+import { Download, Images, Lock, Unlock } from 'lucide-react';
 import { useLang } from '@/context/LanguageContext';
+import { useAdultMode } from '@/context/AdultModeContext';
 import { rarityInfo, rarityStars, type Pack, type Rarity } from '@/data/content';
 import { buildFilename, downloadImage, type DownloadResult } from '@/utils/download';
 import SmartImage from './SmartImage';
@@ -22,6 +23,8 @@ function prefersReducedMotion(): boolean {
 
 export default function PackCard({ pack, characterName, onOpen }: PackCardProps) {
   const { t } = useLang();
+  const { adult } = useAdultMode();
+  const locked = pack.isAdult && !adult;
   const [hovered, setHovered] = useState(false);
   const [active, setActive] = useState(0);
   const [tilt, setTilt] = useState({ x: 0, y: 0 });
@@ -147,19 +150,37 @@ export default function PackCard({ pack, characterName, onOpen }: PackCardProps)
               src={src}
               alt={`${characterName ?? 'Pack'} #${String(pack.number).padStart(2, '0')}`}
               fallbackLabel={characterName ?? 'Pack'}
-              className="w-full h-full object-cover"
+              className={`w-full h-full object-cover transition-[filter] duration-300 ${
+                locked ? 'blur-2xl scale-110' : ''
+              }`}
             />
           </div>
         ))}
 
         <div className="absolute inset-0 bg-gradient-to-t from-graphite-950/85 via-graphite-950/20 to-transparent pointer-events-none" />
 
+        {/* 18+ пак: превью скрыто до подтверждения возраста. */}
+        {locked && (
+          <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-2 bg-graphite-950/55 text-center px-6 pointer-events-none">
+            <span className="w-10 h-10 rounded-full bg-red-500/20 border border-red-400/40 flex items-center justify-center">
+              <Lock size={18} className="text-red-300" />
+            </span>
+            <span className="badge bg-red-500/80 text-white border border-red-300/30">18+</span>
+            <span className="text-xs text-white/90 max-w-[220px]">{t.packs.adultLocked}</span>
+          </div>
+        )}
+
         {/* Rarity + image count */}
         <span
-          className={`absolute top-3 left-3 badge bg-graphite-950/70 backdrop-blur-sm border border-white/10 ${rarityColor}`}
+          className={`absolute top-3 left-3 z-20 badge bg-graphite-950/70 backdrop-blur-sm border border-white/10 ${rarityColor}`}
         >
           {rarityStars(pack.rarity as Rarity)} {rarityName}
         </span>
+        {pack.isAdult && (
+          <span className="absolute top-10 left-3 z-20 badge bg-red-500/80 text-white border border-red-300/30">
+            18+
+          </span>
+        )}
         <span className="absolute top-3 right-3 badge bg-graphite-950/70 text-graphite-200 backdrop-blur-sm border border-white/10">
           <Images size={10} className="mr-1" />
           {pack.imageCount}

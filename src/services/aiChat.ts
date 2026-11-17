@@ -56,7 +56,7 @@ function publishWallet(wallet: unknown): void {
   window.dispatchEvent(new CustomEvent('yume:wallet', { detail: wallet }));
 }
 
-/** Платёж не прошёл: квота и пакет кончились, а Y не хватает. */
+/** Платёж не прошёл: Y-бюджет и старый пакет кончились, а Y не хватает. */
 export class ChatPaymentError extends Error {
   readonly need: number;
 

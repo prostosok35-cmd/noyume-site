@@ -8,6 +8,9 @@ verify_jwt = false
 [functions.ai-proxy]
 verify_jwt = false
 
+[functions.user-media]
+verify_jwt = false
+
 [functions.user-media-cleanup]
 verify_jwt = false
 

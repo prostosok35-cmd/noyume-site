@@ -1,4 +1,109 @@
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Sora:wght@400;500;600;700;800&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Sora:wght@400;500;600;700;800&family=Michroma&display=swap');
+
+/* Палитра тем. Tailwind читает эти переменные (tailwind.config.js), поэтому
+   переключение data-theme меняет все bg-/text-/border-утилиты сразу.
+   Значения — RGB-триплеты: так работают прозрачности вида bg-graphite-900/60. */
+:root {
+  --font-sans: 'Inter', system-ui, sans-serif;
+  --font-display: 'Sora', 'Inter', system-ui, sans-serif;
+
+  --graphite-50: 245 245 247;
+  --graphite-100: 232 232 238;
+  --graphite-200: 200 200 212;
+  --graphite-300: 160 160 176;
+  --graphite-400: 110 110 128;
+  --graphite-500: 74 74 88;
+  --graphite-600: 51 51 61;
+  --graphite-700: 38 38 46;
+  --graphite-800: 26 26 32;
+  --graphite-900: 19 19 24;
+  --graphite-950: 13 13 17;
+
+  --yume-50: 245 240 255;
+  --yume-100: 235 224 255;
+  --yume-200: 212 194 255;
+  --yume-300: 184 155 255;
+  --yume-400: 155 111 255;
+  --yume-500: 124 77 255;
+  --yume-600: 106 53 232;
+  --yume-700: 90 40 196;
+  --yume-800: 74 34 160;
+  --yume-900: 61 29 128;
+
+  --blossom-400: 232 121 181;
+  --blossom-500: 216 90 160;
+  --blossom-600: 192 64 136;
+}
+
+/* Windows XP (Luna Blue): глубокая синева, бежевые bevel-границы,
+   Tahoma и квадратные углы. Тёмная основа сохранена, чтобы текст
+   оставался читаемым во всех существующих компонентах. */
+:root[data-theme='windows-xp'] {
+  color-scheme: dark;
+  --font-sans: Tahoma, Verdana, 'Segoe UI', sans-serif;
+  --font-display: 'Trebuchet MS', Tahoma, Verdana, sans-serif;
+
+  --graphite-50: 255 255 255;
+  --graphite-100: 234 242 251;
+  --graphite-200: 212 228 245;
+  --graphite-300: 169 196 228;
+  --graphite-400: 111 151 201;
+  --graphite-500: 63 116 184;
+  --graphite-600: 42 93 163;
+  --graphite-700: 27 74 140;
+  --graphite-800: 18 58 117;
+  --graphite-900: 14 42 92;
+  --graphite-950: 8 27 62;
+
+  --yume-50: 234 243 255;
+  --yume-100: 214 232 255;
+  --yume-200: 169 206 255;
+  --yume-300: 106 168 255;
+  --yume-400: 47 130 255;
+  --yume-500: 10 91 216;
+  --yume-600: 8 72 176;
+  --yume-700: 6 58 140;
+  --yume-800: 4 44 107;
+  --yume-900: 2 31 77;
+
+  --blossom-400: 143 196 106;
+  --blossom-500: 111 168 68;
+  --blossom-600: 79 138 44;
+}
+
+/* Y2K: тёмный хром, циан/маджента, скруглённые «капсулы» и блики. */
+:root[data-theme='y2k'] {
+  color-scheme: dark;
+  --font-sans: 'Trebuchet MS', 'Segoe UI', Tahoma, sans-serif;
+  --font-display: 'Trebuchet MS', 'Segoe UI', sans-serif;
+
+  --graphite-50: 255 255 255;
+  --graphite-100: 238 248 255;
+  --graphite-200: 214 237 249;
+  --graphite-300: 169 216 234;
+  --graphite-400: 111 182 207;
+  --graphite-500: 63 143 168;
+  --graphite-600: 42 110 133;
+  --graphite-700: 27 79 99;
+  --graphite-800: 18 47 63;
+  --graphite-900: 11 27 40;
+  --graphite-950: 5 11 18;
+
+  --yume-50: 234 255 255;
+  --yume-100: 204 251 255;
+  --yume-200: 153 245 255;
+  --yume-300: 94 231 255;
+  --yume-400: 34 211 238;
+  --yume-500: 0 168 204;
+  --yume-600: 0 134 168;
+  --yume-700: 0 106 134;
+  --yume-800: 0 76 99;
+  --yume-900: 0 50 66;
+
+  --blossom-400: 255 122 217;
+  --blossom-500: 255 46 184;
+  --blossom-600: 217 31 150;
+}
 
 @tailwind base;
 @tailwind components;
@@ -152,6 +257,14 @@
   .studio-row-enter {
     animation: row-in 0.22s ease-out both;
   }
+  /* Чат: обои мессенджера — едва заметная сетка и два цветных пятна. */
+  .chat-wallpaper {
+    background-image:
+      radial-gradient(circle at 18% 8%, rgba(124, 77, 255, 0.08), transparent 42%),
+      radial-gradient(circle at 82% 92%, rgba(236, 72, 153, 0.06), transparent 46%),
+      radial-gradient(rgba(255, 255, 255, 0.05) 1px, transparent 1px);
+    background-size: auto, auto, 18px 18px;
+  }
   /* Чат: «печатает» — три точки дышат по кругу. */
   @keyframes typing-bounce {
     0%, 80%, 100% { opacity: 0.25; transform: translateY(0); }
@@ -199,3 +312,453 @@
     opacity: 0;
   }
 }
+
+/* Мини-игры: цель появляется с лёгким «пружинным» входом, оценка — с
+   коротким всплеском. Всё отключается при reduced-motion. */
+@keyframes arcade-target-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.55);
+  }
+  70% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1.08);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1);
+  }
+}
+.arcade-target {
+  animation: arcade-target-in 0.2s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+@keyframes arcade-judge-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.86);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+.arcade-judge {
+  animation: arcade-judge-in 0.24s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .arcade-target,
+  .arcade-judge {
+    animation: none;
+  }
+}
+
+/* ── Тема Windows XP ────────────────────────────────────────────────────
+   Тема — это не палитра, а язык эпохи: Bliss-обои, Luna-заголовок окна с
+   бликом, выпуклые bevel-панели, Tahoma, квадратные поля ввода и панель
+   задач с кнопкой «Пуск» (её рисует ThemeChrome). */
+:root[data-theme='windows-xp'] {
+  --xp-bevel-face: #ece9d8;
+  --xp-bevel-light: #ffffff;
+  --xp-bevel-mid: #aca899;
+  --xp-bevel-dark: #716f64;
+}
+:root[data-theme='windows-xp'] body {
+  background-color: #3a6ea5;
+}
+
+/* Люна-заголовок: три полосы — блик, синева, тень. */
+:root[data-theme='windows-xp'] header {
+  background:
+    linear-gradient(180deg,
+      #0a58e8 0%,
+      #3f8cf3 10%,
+      #1b62e0 34%,
+      #0a49c9 82%,
+      #062f8e 100%);
+  border-bottom: 1px solid #001a55;
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.7),
+    inset 0 -1px 0 rgb(255 255 255 / 0.14),
+    0 2px 7px rgb(0 0 0 / 0.45);
+  font-family: Tahoma, Verdana, 'Segoe UI', sans-serif;
+}
+:root[data-theme='windows-xp'] header::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 3px;
+  background: linear-gradient(90deg, #f7b21e, #ffe08a 45%, #f7b21e);
+  opacity: 0.9;
+  pointer-events: none;
+}
+
+/* Панели — окна XP: двойной bevel и тонкая синяя окантовка. */
+:root[data-theme='windows-xp'] .card {
+  border-radius: 4px;
+  border: 1px solid #0b3f9e;
+  background-image: linear-gradient(180deg, rgb(255 255 255 / 0.12), transparent 26%);
+  box-shadow:
+    inset 1px 1px 0 rgb(214 236 255 / 0.75),
+    inset -1px -1px 0 rgb(4 31 82 / 0.75),
+    0 2px 6px rgb(0 0 0 / 0.4);
+}
+:root[data-theme='windows-xp'] .card-hover:hover {
+  border-color: #2f7de0;
+  box-shadow:
+    inset 1px 1px 0 rgb(230 244 255 / 0.85),
+    inset -1px -1px 0 rgb(4 31 82 / 0.8),
+    0 4px 12px rgb(0 0 0 / 0.5);
+}
+
+/* Кнопки: зелёный «Пуск» для главного действия, бежевый bevel — остальные. */
+:root[data-theme='windows-xp'] .btn-primary {
+  border-radius: 12px;
+  border: 1px solid #24650a;
+  background: linear-gradient(180deg, #a8e86a 0%, #5fb32a 44%, #3c8612 92%, #2c6a0b 100%);
+  color: #fff;
+  font-weight: 700;
+  text-shadow: 0 1px 1px rgb(0 0 0 / 0.55);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.65),
+    inset 0 -1px 0 rgb(0 0 0 / 0.25),
+    0 1px 2px rgb(0 0 0 / 0.45);
+}
+:root[data-theme='windows-xp'] .btn-primary:hover {
+  background: linear-gradient(180deg, #baf67c 0%, #6cc834 44%, #469a17 92%, #34800e 100%);
+}
+:root[data-theme='windows-xp'] .btn-primary:active {
+  background: linear-gradient(180deg, #3c8612 0%, #63b52c 60%, #a8e86a 100%);
+  box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.5);
+}
+:root[data-theme='windows-xp'] .btn-outline {
+  border-radius: 4px;
+  border: 1px solid var(--xp-bevel-dark);
+  background: linear-gradient(180deg, #fdfcf9 0%, var(--xp-bevel-face) 45%, #d9d5c5 100%);
+  color: #1b1b1b;
+  font-weight: 600;
+  box-shadow:
+    inset 0 1px 0 var(--xp-bevel-light),
+    inset 1px 0 0 #f6f4ea,
+    0 1px 0 rgb(0 0 0 / 0.35);
+}
+:root[data-theme='windows-xp'] .btn-outline:hover {
+  background: linear-gradient(180deg, #fffefb 0%, #f4f1e4 45%, #e4e0cf 100%);
+  border-color: #3f7ad1;
+  color: #0a2f6b;
+  box-shadow:
+    inset 0 1px 0 #fff,
+    0 0 0 1px #8fb9ef,
+    0 1px 0 rgb(0 0 0 / 0.3);
+}
+
+/* Поля ввода — белые, утопленные, с синей рамкой. */
+:root[data-theme='windows-xp'] input,
+:root[data-theme='windows-xp'] select,
+:root[data-theme='windows-xp'] textarea {
+  border-radius: 2px;
+  border: 1px solid #7f9db9;
+  background: #fff;
+  color: #111;
+  box-shadow: inset 1px 1px 1px rgb(0 0 0 / 0.12);
+  font-family: Tahoma, Verdana, 'Segoe UI', sans-serif;
+}
+:root[data-theme='windows-xp'] input::placeholder,
+:root[data-theme='windows-xp'] textarea::placeholder {
+  color: #8a8a8a;
+}
+:root[data-theme='windows-xp'] input:focus,
+:root[data-theme='windows-xp'] select:focus,
+:root[data-theme='windows-xp'] textarea:focus {
+  outline: 1px solid #2f7de0;
+  outline-offset: 0;
+  border-color: #2f7de0;
+}
+
+/* Чипы — как панели тулбара XP. */
+:root[data-theme='windows-xp'] .badge {
+  border-radius: 2px;
+  border: 1px solid rgb(255 255 255 / 0.4);
+  background: linear-gradient(180deg, #4a9bff, #0f56c8);
+  color: #fff;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.45);
+}
+:root[data-theme='windows-xp'] .font-display,
+:root[data-theme='windows-xp'] .section-title {
+  font-family: Tahoma, Verdana, 'Segoe UI', sans-serif;
+  letter-spacing: 0;
+  text-shadow: 0 1px 2px rgb(0 0 0 / 0.55);
+}
+@media (min-width: 768px) {
+  :root[data-theme='windows-xp'] body {
+    padding-bottom: 34px; /* место под панель задач */
+  }
+}
+
+/* ── Тема Y2K ───────────────────────────────────────────────────────────
+   Хром, глянец и «пузыри»: металлические капсулы, радужные блики,
+   Michroma в заголовках, aqua-кнопки с толстым стеклянным бликом. */
+:root[data-theme='y2k'] body {
+  background-color: #05070f;
+}
+:root[data-theme='y2k'] header {
+  top: 8px;
+  left: 10px;
+  right: 10px;
+  border: 1px solid rgb(255 255 255 / 0.38);
+  border-bottom-color: rgb(120 220 255 / 0.5);
+  border-radius: 999px;
+  background:
+    linear-gradient(180deg, rgb(255 255 255 / 0.28) 0%, rgb(255 255 255 / 0.06) 42%, rgb(0 0 0 / 0.18) 100%),
+    linear-gradient(100deg, #1b3550 0%, #2a6d8c 38%, #6b4fa8 68%, #1b3550 100%);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.7),
+    inset 0 -1px 0 rgb(0 0 0 / 0.35),
+    0 10px 32px rgb(0 229 255 / 0.16),
+    0 2px 6px rgb(0 0 0 / 0.45);
+  backdrop-filter: blur(10px) saturate(1.2);
+}
+/* На телефоне капсула не влезает: меню-кнопка уезжала за край. Там —
+   полноширинная шапка со скруглением только снизу. */
+@media (max-width: 767px) {
+  :root[data-theme='y2k'] header {
+    top: 0;
+    left: 0;
+    right: 0;
+    border-radius: 0 0 18px 18px;
+    border-width: 0 0 1px;
+  }
+  /* Michroma шире Sora: логотип в верхнем регистре выталкивал меню за край. */
+  :root[data-theme='y2k'] header .font-display {
+    font-size: 1rem;
+    letter-spacing: 0.02em;
+    text-transform: none;
+  }
+}
+/* На хроме серый текст проваливается — поднимаем контраст навигации. */
+:root[data-theme='y2k'] header .text-graphite-500,
+:root[data-theme='y2k'] header .text-graphite-400,
+:root[data-theme='y2k'] header .text-graphite-300 {
+  color: rgb(226 246 255 / 0.86);
+}
+
+/* Карточки — глянцевые «капсулы» с хромовым контуром. */
+:root[data-theme='y2k'] .card {
+  border-radius: 22px;
+  border: 1px solid rgb(196 244 255 / 0.42);
+  background-image:
+    radial-gradient(120% 80% at 24% -10%, rgb(255 255 255 / 0.22) 0%, transparent 46%),
+    linear-gradient(135deg, rgb(255 255 255 / 0.08), transparent 42%),
+    linear-gradient(200deg, rgb(255 46 184 / 0.07), transparent 55%);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.55),
+    inset 0 -1px 0 rgb(0 0 0 / 0.35),
+    0 14px 44px rgb(0 229 255 / 0.1),
+    0 0 0 1px rgb(255 255 255 / 0.06);
+}
+:root[data-theme='y2k'] .card-hover:hover {
+  border-color: rgb(214 251 255 / 0.75);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.7),
+    0 16px 50px rgb(255 46 184 / 0.14),
+    0 0 0 1px rgb(255 255 255 / 0.12);
+}
+
+/* Aqua-кнопки: глянцевая пилюля с белым бликом сверху. */
+:root[data-theme='y2k'] .btn-primary {
+  border-radius: 999px;
+  border: 1px solid #d9fdff;
+  background:
+    linear-gradient(180deg, rgb(255 255 255 / 0.85) 0%, rgb(255 255 255 / 0.22) 46%, rgb(255 255 255 / 0) 47%),
+    linear-gradient(180deg, #8ff5ff 0%, #24c6e0 46%, #0087ad 100%);
+  color: #02141a;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-shadow: 0 1px 0 rgb(255 255 255 / 0.45);
+  box-shadow:
+    inset 0 -2px 4px rgb(0 40 60 / 0.35),
+    0 0 20px rgb(34 211 238 / 0.35),
+    0 3px 10px rgb(0 0 0 / 0.35);
+}
+:root[data-theme='y2k'] .btn-primary:hover {
+  background:
+    linear-gradient(180deg, rgb(255 255 255 / 0.9) 0%, rgb(255 255 255 / 0.26) 46%, rgb(255 255 255 / 0) 47%),
+    linear-gradient(180deg, #b3faff 0%, #3fdcf4 46%, #009ec8 100%);
+}
+:root[data-theme='y2k'] .btn-outline {
+  border-radius: 999px;
+  border: 1px solid rgb(198 246 255 / 0.55);
+  background: linear-gradient(180deg, rgb(255 255 255 / 0.16), rgb(255 255 255 / 0.04));
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.5);
+  color: #eafcff;
+}
+:root[data-theme='y2k'] .btn-outline:hover {
+  border-color: rgb(255 154 230 / 0.7);
+  background: linear-gradient(180deg, rgb(255 154 230 / 0.18), rgb(94 240 255 / 0.1));
+  color: #fff;
+}
+
+/* Поля — тёмное стекло с циановой подсветкой изнутри. */
+:root[data-theme='y2k'] input,
+:root[data-theme='y2k'] select,
+:root[data-theme='y2k'] textarea {
+  border-radius: 14px;
+  border: 1px solid rgb(180 240 255 / 0.35);
+  background: linear-gradient(180deg, rgb(4 20 30 / 0.85), rgb(2 10 18 / 0.9));
+  box-shadow:
+    inset 0 1px 6px rgb(0 0 0 / 0.6),
+    inset 0 -1px 0 rgb(94 240 255 / 0.2);
+}
+:root[data-theme='y2k'] input:focus,
+:root[data-theme='y2k'] select:focus,
+:root[data-theme='y2k'] textarea:focus {
+  border-color: rgb(120 245 255 / 0.8);
+  outline: none;
+  box-shadow:
+    inset 0 1px 6px rgb(0 0 0 / 0.6),
+    0 0 0 3px rgb(34 211 238 / 0.18),
+    0 0 22px rgb(34 211 238 / 0.25);
+}
+
+:root[data-theme='y2k'] .badge {
+  border-radius: 999px;
+  border: 1px solid rgb(220 250 255 / 0.5);
+  background: linear-gradient(180deg, rgb(255 255 255 / 0.35), rgb(255 255 255 / 0.08)),
+    linear-gradient(90deg, #22d3ee, #c04ee0);
+  color: #041018;
+  font-weight: 700;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.6);
+}
+
+/* Дисплейная типографика — «техно» Michroma, широкий трекинг. */
+:root[data-theme='y2k'] .font-display,
+:root[data-theme='y2k'] .section-title {
+  font-family: 'Michroma', 'Trebuchet MS', 'Segoe UI', sans-serif;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  text-shadow: 0 0 18px rgb(34 211 238 / 0.35);
+}
+
+/* ── Панель задач Windows XP (рисуется ThemeChrome) ───────────────────── */
+.xp-taskbar {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 30;
+  display: none;
+  align-items: center;
+  gap: 10px;
+  height: 34px;
+  padding: 0 10px 0 0;
+  background: linear-gradient(180deg, #3f8cf3 0%, #1b62e0 12%, #0a49c9 60%, #0054e3 100%);
+  border-top: 1px solid #6fa6f0;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.55), 0 -1px 3px rgb(0 0 0 / 0.45);
+  font-family: Tahoma, Verdana, 'Segoe UI', sans-serif;
+  font-size: 11px;
+  color: #fff;
+}
+@media (min-width: 768px) {
+  .xp-taskbar {
+    display: flex;
+  }
+}
+.xp-start {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 100%;
+  padding: 0 18px 0 10px;
+  border: 0;
+  border-radius: 0 14px 14px 0;
+  background: linear-gradient(180deg, #c6f0a0 0%, #7ccb47 38%, #4f9e23 78%, #3a7d17 100%);
+  color: #fff;
+  font-weight: 700;
+  font-style: italic;
+  font-size: 13px;
+  text-shadow: 0 1px 1px rgb(0 0 0 / 0.5);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.6), 1px 0 2px rgb(0 0 0 / 0.3);
+  cursor: default;
+}
+.xp-start-dot {
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  border-radius: 3px;
+  background: linear-gradient(135deg, #ff5f4d 0 25%, #ffbf3c 25% 50%, #7ed957 50% 75%, #4aa8ff 75%);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.55);
+}
+.xp-task-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 14px;
+  border-radius: 3px;
+  border: 1px solid #0a3aa8;
+  background: linear-gradient(180deg, #4a9bff 0%, #1b62e0 55%, #0a49c9 100%);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.4);
+  font-weight: 700;
+}
+.xp-tray {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  height: 26px;
+  padding: 0 12px;
+  border-radius: 3px;
+  border: 1px solid #0a3aa8;
+  background: linear-gradient(180deg, #129ff5 0%, #0b7fd6 50%, #0668bf 100%);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.45);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── Y2K: плавающие пузыри-декор (рисуется ThemeChrome) ───────────────── */
+.y2k-orb {
+  position: fixed;
+  z-index: 1;
+  pointer-events: none;
+  border-radius: 999px;
+  border: 1px solid rgb(220 252 255 / 0.5);
+  background:
+    radial-gradient(45% 35% at 32% 24%, rgb(255 255 255 / 0.75), transparent 62%),
+    radial-gradient(120% 100% at 70% 90%, rgb(255 46 184 / 0.22), transparent 60%),
+    linear-gradient(160deg, rgb(94 240 255 / 0.28), rgb(154 77 255 / 0.12));
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.65),
+    0 0 40px rgb(34 211 238 / 0.22);
+  backdrop-filter: blur(2px);
+}
+.y2k-orb--a {
+  width: 150px;
+  height: 150px;
+  top: 14%;
+  right: 4%;
+}
+.y2k-orb--b {
+  width: 82px;
+  height: 82px;
+  top: 46%;
+  left: 3%;
+  opacity: 0.75;
+}
+.y2k-orb--c {
+  width: 44px;
+  height: 44px;
+  top: 32%;
+  left: 12%;
+  opacity: 0.6;
+}
+@media (max-width: 767px) {
+  .y2k-orb--a {
+    width: 96px;
+    height: 96px;
+    right: -14px;
+    opacity: 0.55;
+  }
+  .y2k-orb--b,
+  .y2k-orb--c {
+    display: none;
+  }
+}
+

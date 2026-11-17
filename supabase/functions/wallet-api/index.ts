@@ -1,7 +1,8 @@
 import { createClient } from "npm:@supabase/supabase-js@2.57.4";
 
 /**
- * wallet-api — единственный путь к серверному кошельку Y и квоте сообщений.
+ * wallet-api — единственный путь к серверному кошельку Y и недельному
+ * Y-бюджету чата.
  *
  * Клиент не читает и не пишет user_wallets напрямую (RLS без политик), а
  * зовёт этот endpoint. Паспорт — x-device-key, как в ai-proxy и user_chats.
@@ -10,11 +11,15 @@ import { createClient } from "npm:@supabase/supabase-js@2.57.4";
  *
  * GET  → снимок кошелька.
  * POST → { action, ... }:
- *   claim · spend · refund · spend-chat · refund-chat · buy-chat
+ *   claim · spend-chat (нулевая квитанция старого бандла)
  *   set-plan / reset — только с заголовком x-admin-password = ADMIN_PASSWORD.
  *
- * Цену сообщения и число единиц считает SQL по api_id модели; клиент
- * присылает только api_id, а на возврат — квитанцию spendId.
+ * Покупка пакетов сообщений удалена: чат сверх недельного Y-бюджета списывает
+ * Y по цене модели. Старый бандл получает 410 и предложение обновить страницу.
+ *
+ * Платные генерации и возвраты сюда больше не ходят: их делает ai-proxy
+ * сервисным ключом через wallet_spend_amount / wallet_refund. Клиентский
+ * refund удалён — иначе успешную генерацию можно было вернуть по spendId.
  */
 
 const corsHeaders = {
@@ -75,18 +80,21 @@ function deviceOf(req: Request): string | null {
   return DEVICE_KEY_RE.test(device) ? device : null;
 }
 
+/** IP вызывающего; Supabase/Cloudflare перезаписывают эти заголовки снаружи. */
+function clientIp(req: Request): string {
+  const cf = req.headers.get("cf-connecting-ip")?.trim();
+  if (cf) return cf;
+  const forwarded = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim();
+  if (forwarded) return forwarded;
+  return req.headers.get("x-real-ip")?.trim() || "";
+}
+
 function isAdmin(req: Request): boolean {
   // Пароль идёт отдельным заголовком, чтобы Authorization оставался anon-ключом
   // и gateway edge-функций не пытался разбирать пароль как JWT.
   const password = Deno.env.get("ADMIN_PASSWORD");
   const given = req.headers.get("x-admin-password") ?? "";
   return Boolean(password) && given === password;
-}
-
-/** Строгая проверка целого числа из JSON (никаких строк и дробей). */
-function intArg(value: unknown, min = 0): number | null {
-  const n = typeof value === "number" ? value : Number.NaN;
-  return Number.isInteger(n) && n >= min ? n : null;
 }
 
 Deno.serve(async (req: Request) => {
@@ -106,9 +114,44 @@ Deno.serve(async (req: Request) => {
     Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
     { auth: { persistSession: false } },
   );
+  const adminAccess = isAdmin(req);
+
+  /** Не даёт новому устройству создать кошелёк сверх IP/дневного лимита. */
+  const guardBootstrap = async (): Promise<Response | null> => {
+    if (adminAccess) return null;
+    const ip = clientIp(req);
+    if (!ip) return errorResponse("Не удалось определить IP для создания кошелька.", 400);
+    const { data, error } = await admin.rpc("wallet_guard_bootstrap", {
+      p_device: device,
+      p_ip: ip,
+    });
+    if (error) {
+      console.error("wallet_guard_bootstrap:", error.message);
+      return errorResponse(
+        "Лимит кошельков недоступен: примените миграцию 20261114150000_wallet_bootstrap_limits.sql.",
+        503,
+      );
+    }
+    const row = (Array.isArray(data) ? data[0] : data) as
+      | { ok?: boolean; reason?: string }
+      | null;
+    if (row?.ok === true) return null;
+    const reason = row?.reason;
+    const message = reason === "global_limit"
+      ? "Дневной лимит новых кошельков исчерпан. Попробуй завтра."
+      : reason === "ip_limit"
+        ? "Слишком много новых кошельков с этого адреса. Попробуй позже."
+        : "Не удалось создать кошелёк. Попробуй позже.";
+    return jsonResponse(
+      { error: message, code: "wallet_bootstrap_limit", reason: reason ?? null },
+      reason === "no_ip" || reason === "bad_device" ? 400 : 429,
+    );
+  };
 
   try {
     if (req.method === "GET") {
+      const denied = await guardBootstrap();
+      if (denied) return denied;
       const { data, error } = await admin.rpc("wallet_snapshot", { p_device: device });
       if (error) return errorResponse(error.message, 500);
       return jsonResponse({ wallet: data });
@@ -136,34 +179,15 @@ Deno.serve(async (req: Request) => {
       return jsonResponse(data as Record<string, unknown>);
     }
 
+    // claim/spend-chat создают кошелёк, если его ещё нет.
+    if (action === "claim" || action === "spend-chat") {
+      const denied = await guardBootstrap();
+      if (denied) return denied;
+    }
+
     switch (action) {
       case "claim": {
         const { data, error } = await admin.rpc("wallet_claim", { p_device: device });
-        if (error) return errorResponse(error.message, 500);
-        return jsonResponse(data as Record<string, unknown>);
-      }
-      case "spend": {
-        const amount = intArg(body.amount, 1);
-        if (amount === null) return errorResponse("amount должен быть целым > 0", 400);
-        const reason = typeof body.reason === "string" ? body.reason.slice(0, 200) : "";
-        const { data, error } = await admin.rpc("wallet_spend", {
-          p_device: device,
-          p_amount: amount,
-          p_reason: reason,
-        });
-        if (error) return errorResponse(error.message, 500);
-        return jsonResponse(data as Record<string, unknown>);
-      }
-      case "refund": {
-        // Только квитанция списания: сумму возврата сервер берёт из БД.
-        const spendId = intArg(body.spendId, 1);
-        if (spendId === null) return errorResponse("spendId обязателен", 400);
-        const reason = typeof body.reason === "string" ? body.reason.slice(0, 200) : "";
-        const { data, error } = await admin.rpc("wallet_refund", {
-          p_device: device,
-          p_spend_id: spendId,
-          p_reason: reason,
-        });
         if (error) return errorResponse(error.message, 500);
         return jsonResponse(data as Record<string, unknown>);
       }
@@ -195,25 +219,14 @@ Deno.serve(async (req: Request) => {
           snapshot,
         });
       }
-      case "refund-chat": {
-        const spendId = intArg(body.spendId, 1);
-        if (spendId === null) return errorResponse("spendId обязателен", 400);
-        const { data, error } = await admin.rpc("wallet_refund_chat", {
-          p_device: device,
-          p_spend_id: spendId,
-        });
-        if (error) return errorResponse(error.message, 500);
-        return jsonResponse(data as Record<string, unknown>);
-      }
-      case "buy-chat": {
-        const pack = typeof body.pack === "string" ? body.pack : "";
-        const { data, error } = await admin.rpc("wallet_buy_chat", {
-          p_device: device,
-          p_pack: pack,
-        });
-        if (error) return errorResponse(error.message, 500);
-        return jsonResponse(data as Record<string, unknown>);
-      }
+      case "buy-chat":
+        // Пакеты сообщений убраны: их единица не связана с токенами и на
+        // дорогих моделях продавалась ниже себестоимости. Старая вкладка
+        // получит понятный отказ, а не спишет Y за несуществующий товар.
+        return errorResponse(
+          "Пакеты сообщений больше не продаются: чат сверх недельного Y-бюджета списывается в Y по цене модели. Обнови страницу.",
+          410,
+        );
       default:
         return errorResponse("Неизвестное действие", 400);
     }

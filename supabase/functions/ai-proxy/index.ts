@@ -1,5 +1,7 @@
 import { createClient, type SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { r2Put, r2SignedUrl } from "../_shared/r2.ts";
+import { priceFor, isModelAllowed as tierAllowed, type ModelTier, type PlanId, COST_FACTOR, RUB_PER_USD } from "../_shared/economy.ts";
+import { modelCostFor } from "../_shared/modelCosts.ts";
 
 /** Клиент без сгенерированных типов БД: имена таблиц и RPC проверяет сам PostgREST. */
 type Db = SupabaseClient;
@@ -59,6 +61,104 @@ function errorResponse(message: string, status = 400): Response {
   return jsonResponse({ error: message }, status);
 }
 
+/**
+ * Журнал платных AI-запросов: токены, фактическая себестоимость и сколько Y
+ * реально списано. Пишется в `ai_request_log` только service_role; anon и
+ * authenticated таблицу не видят. Промпты, ответы и ключи сюда НЕ попадают —
+ * только служебные числа и короткий meta без пользовательского текста.
+ *
+ * Логирование не должно ломать запрос: ошибка вставки уходит в console, а
+ * ответ пользователю всё равно возвращается.
+ */
+interface AiRequestLogEntry {
+  device_key: string;
+  ip: string;
+  is_admin: boolean;
+  kind: string;
+  provider: string | null;
+  model_api_id: string;
+  model_label: string | null;
+  prompt_tokens?: number | null;
+  completion_tokens?: number | null;
+  cost_usd?: number | null;
+  charged_y?: number;
+  charge_path?: string;
+  status?: string;
+  latency_ms?: number;
+  wallet_spend_id?: number | null;
+  meta?: Record<string, unknown>;
+}
+
+async function logAiRequest(admin: Db, entry: AiRequestLogEntry): Promise<void> {
+  const costUsd = entry.cost_usd ?? null;
+  const row = {
+    device_key: entry.device_key.slice(0, 128),
+    ip: entry.ip.slice(0, 64),
+    is_admin: entry.is_admin,
+    kind: entry.kind.slice(0, 32),
+    provider: entry.provider?.slice(0, 40) ?? null,
+    model_api_id: entry.model_api_id.slice(0, 120),
+    model_label: entry.model_label?.slice(0, 120) ?? null,
+    prompt_tokens: entry.prompt_tokens ?? null,
+    completion_tokens: entry.completion_tokens ?? null,
+    cost_usd: costUsd,
+    cost_rub: costUsd === null ? null : costUsd * RUB_PER_USD * COST_FACTOR,
+    charged_y: entry.charged_y ?? 0,
+    charge_path: entry.charge_path ?? "none",
+    status: entry.status ?? "ok",
+    latency_ms: entry.latency_ms ?? null,
+    wallet_spend_id: entry.wallet_spend_id ?? null,
+    meta: entry.meta ?? {},
+  };
+
+  try {
+    const { error } = await admin.from("ai_request_log").insert(row);
+    if (error) console.error("ai_request_log:", error.message);
+  } catch (e) {
+    console.error("ai_request_log: insert failed", e instanceof Error ? e.message : e);
+  }
+}
+
+/** Токены из OpenAI-совместимого ответа; null, если провайдер их не прислал. */
+function tokenUsage(data: unknown): { prompt: number | null; completion: number | null } {
+  const usage = (data as { usage?: Record<string, unknown> } | null)?.usage;
+  if (!usage) return { prompt: null, completion: null };
+  const prompt = Number(usage.prompt_tokens);
+  const completion = Number(usage.completion_tokens);
+  return {
+    prompt: Number.isFinite(prompt) && prompt >= 0 ? prompt : null,
+    completion: Number.isFinite(completion) && completion >= 0 ? completion : null,
+  };
+}
+
+/** Фактическая себестоимость текста по ставкам провайдера за 1M токенов. */
+function chatCostUsd(
+  provider: string | null,
+  apiId: string,
+  prompt: number | null,
+  completion: number | null,
+): number | null {
+  if (prompt === null && completion === null) return null;
+  const cost = modelCostFor({ provider: provider ?? "", api_id: apiId });
+  if (!cost?.inputUsdPer1m || !cost.outputUsdPer1m) return null;
+  return (
+    ((prompt ?? 0) / 1_000_000) * cost.inputUsdPer1m +
+    ((completion ?? 0) / 1_000_000) * cost.outputUsdPer1m
+  );
+}
+
+/** Откуда списали сообщение чата — для разреза «бюджет / пакет / Y». */
+function chatChargePath(
+  charge: { fromBudgetY: number; fromPaid: number; costY: number },
+  isAdmin = false,
+): string {
+  if (isAdmin) return "admin";
+  if (charge.fromBudgetY > 0) return "budget";
+  if (charge.fromPaid > 0) return "pack";
+  if (charge.costY > 0) return "y";
+  return "none";
+}
+
 /* ─────────────────────── защита кошелька владельца ───────────────────────
  * anon-ключ Supabase публичен (он лежит в JS-бандле), поэтому сама функция
  * доступна любому, кто знает адрес проекта. Без учётной записи отличить
@@ -69,8 +169,9 @@ function errorResponse(message: string, status = 400): Response {
  *  2) x-device-key + суточные квоты в БД (таблица ai_usage): сколько бы
  *     запросов ни прислали, за сутки устройство и сеть получают не больше
  *     лимита — провайдерский счёт остаётся предсказуемым;
- *  3) сообщение чата списывается здесь же, до вызова провайдера: недельная
- *     квота/пакет, затем Y. Клиент не может обойти это, дёрнув прокси напрямую;
+ *  3) сообщение чата списывается здесь же, до вызова провайдера: недельный
+ *     Y-бюджет, старый пакет, затем Y с баланса. Клиент не может обойти это,
+ *     дёрнув прокси напрямую;
  *  4) клампы параметров (max_tokens, temperature) — запрос не может стоить
  *     дороже, чем рассчитан;
  *  5) ключи провайдеров живут только в Secrets и в ответах не появляются.
@@ -232,10 +333,55 @@ async function guardPaidCall(
 }
 
 /**
+ * Не даёт новому устройству создать кошелёк сверх IP/дневного лимита.
+ * Существующие кошельки проходят сразу; админка лимит не тратит.
+ */
+async function guardWalletBootstrap(
+  admin: Db,
+  req: Request,
+  isAdmin: boolean,
+): Promise<Response | null> {
+  if (isAdmin) return null;
+  const device = chatDevice(req);
+  if (!DEVICE_KEY_RE.test(device)) {
+    return errorResponse("Нужен заголовок x-device-key (паспорт устройства).", 400);
+  }
+  const ip = clientIp(req);
+  if (!ip) return errorResponse("Не удалось определить IP для создания кошелька.", 400);
+
+  const { data, error } = await admin.rpc("wallet_guard_bootstrap", {
+    p_device: device,
+    p_ip: ip,
+  });
+  if (error) {
+    console.error("wallet_guard_bootstrap:", error.message);
+    return errorResponse(
+      "Лимит кошельков недоступен: примените миграцию 20261114150000_wallet_bootstrap_limits.sql.",
+      503,
+    );
+  }
+  const row = (Array.isArray(data) ? data[0] : data) as
+    | { ok?: boolean; reason?: string }
+    | null;
+  if (row?.ok === true) return null;
+
+  const reason = row?.reason;
+  const message = reason === "global_limit"
+    ? "Дневной лимит новых кошельков исчерпан. Попробуй завтра."
+    : reason === "ip_limit"
+      ? "Слишком много новых кошельков с этого адреса. Попробуй позже."
+      : "Не удалось создать кошелёк. Попробуй позже.";
+  return jsonResponse(
+    { error: message, code: "wallet_bootstrap_limit", reason: reason ?? null },
+    reason === "no_ip" || reason === "bad_device" ? 400 : 429,
+  );
+}
+
+/**
  * Списание одного сообщения чата. Делается в ai-proxy, а не в клиенте: иначе
  * прямой POST в прокси (Origin можно подделать, device-key придумать) получал
- * бы ответ модели бесплатно. SQL сам решает, откуда взять единицы — недельная
- * квота, купленный пакет или Y — и возвращает квитанцию для отката.
+ * бы ответ модели бесплатно. SQL сам решает, откуда взять плату — недельный
+ * Y-бюджет, купленный пакет или Y с баланса — и возвращает квитанцию для отката.
  *
  * Админка (проверенный ADMIN_PASSWORD) не тратит кошелёк устройства.
  */
@@ -244,6 +390,8 @@ type ChatCharge =
       ok: true;
       spendId: number;
       costY: number;
+      /** Сколько Y списано из недельного бюджета чата. */
+      fromBudgetY: number;
       units: number;
       fromWeek: number;
       fromPaid: number;
@@ -266,6 +414,7 @@ async function chargeChatMessage(
       ok: true,
       spendId: 0,
       costY: 0,
+      fromBudgetY: 0,
       units: 0,
       fromWeek: 0,
       fromPaid: 0,
@@ -281,8 +430,7 @@ async function chargeChatMessage(
     console.error("wallet_spend_chat:", error.message);
     return {
       ok: false,
-      response: errorResponse(
-        "Кошелёк недоступен: примените миграцию supabase/migrations/20261111223000_server_wallet.sql.",
+      response: errorResponse(          "Кошелёк недоступен: примените миграции 20261111223000_server_wallet.sql и 20261114200000_chat_y_budget.sql.",
         503,
       ),
     };
@@ -298,7 +446,7 @@ async function chargeChatMessage(
           error:
             need > 0
               ? `Не хватает ${need} Y для этой модели — пополни баланс.`
-              : "Сообщения по квоте закончились, а Y не хватает — пополни баланс.",
+              : "Недельный бюджет чата исчерпан, а Y не хватает — пополни баланс.",
           code: "insufficient_funds",
           need,
           wallet: row?.snapshot ?? null,
@@ -317,6 +465,7 @@ async function chargeChatMessage(
     ok: true,
     spendId,
     costY: Number(row.costY) || 0,
+    fromBudgetY: Number(row.fromBudgetY) || 0,
     units: Number(row.units) || 0,
     fromWeek: Number(row.fromWeek) || 0,
     fromPaid: Number(row.fromPaid) || 0,
@@ -457,6 +606,10 @@ interface StudioModelRow {
   display_label: string;
   active: boolean;
   provider: string | null;
+  price_y: number | null;
+  price_unit: string | null;
+  /** null/free — всем, yume/yumePro — только с подпиской. */
+  tier: string | null;
 }
 
 /**
@@ -512,12 +665,391 @@ async function loadStudioModel(
 ): Promise<StudioModelRow | null> {
   const { data, error } = await admin
     .from("ai_models")
-    .select("api_id, display_label, active, provider")
+    .select("api_id, display_label, active, provider, price_y, price_unit, tier")
     .eq("kind", kind)
     .eq("api_id", apiId)
     .maybeSingle();
   if (error) throw new Error(error.message);
   return (data as StudioModelRow | null) ?? null;
+}
+
+/* ─────────────── серверное списание студии ─────────────── */
+
+/** Тариф устройства: цена в Y зависит от скидки, но не от тела запроса. */
+async function planForDevice(admin: Db, device: string): Promise<PlanId> {
+  const { data, error } = await admin.rpc("wallet_snapshot", { p_device: device });
+  if (error) throw new Error(`wallet_snapshot: ${error.message}`);
+  const plan = (data as { plan?: unknown } | null)?.plan;
+  return plan === "yume" || plan === "pro" ? plan : "free";
+}
+
+/** 2K/4K дороже базовой цены модели — те же множители, что в студии. */
+function imageUnits(size: unknown): number {
+  const raw = typeof size === "string" ? size : "";
+  const [w, h] = raw.split("x").map((v) => Number.parseInt(v, 10) || 0);
+  const maxSide = Math.max(w, h);
+  if (maxSide >= 3000) return 3;
+  if (maxSide >= 1800) return 1.5;
+  return 1;
+}
+
+/** Озвучка продаётся за 200 символов; клиент показывает ту же цену. */
+function ttsUnits(input: unknown): number {
+  const text = typeof input === "string" ? input.slice(0, 3000) : "";
+  return Math.max(1, Math.min(15, Math.ceil(text.trim().length / 200)));
+}
+
+function generationUnits(kind: string, body: Record<string, unknown>): number {
+  if (kind === "image") return imageUnits(body.size);
+  if (kind === "tts") return ttsUnits(body.input);
+  return 1;
+}
+
+/**
+ * Цена quote-модели (видео/музыка) ДО генерации. Повторяет handleEstimate,
+ * но без доверия body.plan: цена в Y одна для всех тарифов (usdToY).
+ */
+async function quoteYForRow(
+  row: StudioModelRow,
+  kind: string,
+  body: Record<string, unknown>,
+): Promise<{ y: number; usd: number }> {
+  const creds = resolveProvider(row.provider);
+  if (!creds) throw new Error("Ключ провайдера не настроен на сервере");
+
+  if (!isVenice(creds.baseUrl)) {
+    const seconds = Math.min(
+      20,
+      Math.max(1, Number.parseInt(String(body.duration ?? "5"), 10) || 5),
+    );
+    const usd =
+      kind === "video"
+        ? videoUsdPerSecond(row.provider ?? "", row.api_id) * seconds
+        : kind === "music" || kind === "sfx"
+          ? 0.08
+          : 0;
+    if (usd <= 0) throw new Error("Оценка цены для этого вида не поддерживается");
+    return { y: usdToY(usd), usd };
+  }
+
+  let payload: Record<string, unknown>;
+  if (kind === "video") {
+    payload = {
+      model: row.api_id,
+      duration: typeof body.duration === "string" ? body.duration : "5s",
+      aspect_ratio: typeof body.aspectRatio === "string" ? body.aspectRatio : "16:9",
+    };
+  } else if (kind === "tts") {
+    const characters = typeof body.characters === "number" ? body.characters : 200;
+    payload = { model: row.api_id, character_count: Math.max(1, Math.round(characters)) };
+  } else {
+    payload = {
+      model: row.api_id,
+      duration_seconds: typeof body.duration === "number" && body.duration > 0 ? body.duration : 15,
+    };
+  }
+
+  const res = await veniceFetch(creds, kind === "video" ? "/video/quote" : "/audio/quote", payload);
+  if (!res.ok) {
+    const text = await res.text().catch(() => "");
+    throw new Error(`Quote ${res.status}: ${text.slice(0, 200)}`);
+  }
+  const quote = (await res.json().catch(() => ({}))) as { quote?: number | string };
+  const usd = Number(quote.quote ?? 0);
+  if (!Number.isFinite(usd) || usd <= 0) throw new Error("Провайдер не вернул цену");
+  return { y: usdToY(usd), usd };
+}
+
+type GenerationCharge =
+  | {
+      ok: true;
+      spendId: number;
+      costY: number;
+      wallet: unknown;
+      provider: string | null;
+      modelLabel: string;
+      units: number;
+      costUsd: number | null;
+    }
+  | { ok: false; response: Response };
+
+/**
+ * Списание картинки/правки/видео/музыки/TTS до вызова провайдера.
+ * Сумма считается здесь же по общему _shared/economy.ts — клиент не может
+ * прислать «1 Y» вместо цены модели.
+ */
+async function chargeGeneration(
+  admin: Db,
+  req: Request,
+  isAdmin: boolean,
+  kind: string,
+  modelId: string,
+  body: Record<string, unknown>,
+): Promise<GenerationCharge> {
+  if (isAdmin) {
+    return {
+      ok: true,
+      spendId: 0,
+      costY: 0,
+      wallet: null,
+      provider: null,
+      modelLabel: modelId,
+      units: generationUnits(kind, body),
+      costUsd: null,
+    };
+  }
+
+  const device = chatDevice(req);
+  if (!DEVICE_KEY_RE.test(device)) {
+    return { ok: false, response: errorResponse("Нужен заголовок x-device-key.", 400) };
+  }
+
+  const row = await loadStudioModel(admin, kind, modelId);
+  if (!row) return { ok: false, response: errorResponse("Model is not allowed", 403) };
+  if (!row.active) return { ok: false, response: errorResponse("Модель выключена админом", 403) };
+
+  let amount: number;
+  let costUsd: number | null = null;
+  const units = generationUnits(kind, body);
+  try {
+    if (row.price_unit === "video-quote" || row.price_unit === "audio-quote") {
+      const quote = await quoteYForRow(row, kind, body);
+      amount = quote.y;
+      costUsd = quote.usd;
+    } else {
+      const plan = await planForDevice(admin, device);
+      const baseY = Math.ceil((row.price_y ?? 1) * units);
+      const cost = modelCostFor({ provider: row.provider ?? "", api_id: row.api_id });
+      costUsd = cost ? cost.usd * units : null;
+      amount = priceFor(baseY, plan, costUsd);
+    }
+  } catch (e) {
+    const message = e instanceof Error ? e.message : "Не удалось посчитать цену";
+    return { ok: false, response: errorResponse(message, 502) };
+  }
+
+  if (!Number.isFinite(amount) || amount <= 0) {
+    return { ok: false, response: errorResponse("Не удалось посчитать цену генерации", 502) };
+  }
+
+  const { data, error } = await admin.rpc("wallet_spend_amount", {
+    p_device: device,
+    p_amount: Math.ceil(amount),
+    p_reason: `студия: ${row.display_label || row.api_id}`,
+  });
+  if (error) {
+    console.error("wallet_spend_amount:", error.message);
+    return {
+      ok: false,
+      response: errorResponse(
+        "Кошелёк недоступен: примените миграцию 20261114130000_server_side_generation_charge.sql.",
+        503,
+      ),
+    };
+  }
+
+  const result = data as Record<string, unknown> | null;
+  if (!result || result.ok !== true) {
+    const need = Number(result?.need) || 0;
+    return {
+      ok: false,
+      response: jsonResponse(
+        {
+          error: need > 0
+            ? `Не хватает ${need} Y — пополни баланс.`
+            : "Не хватает Y — пополни баланс.",
+          code: "insufficient_funds",
+          need,
+          wallet: result?.snapshot ?? null,
+        },
+        402,
+      ),
+    };
+  }
+
+  const spendId = Number(result.spendId);
+  if (!Number.isFinite(spendId) || spendId <= 0) {
+    return { ok: false, response: errorResponse("Кошелёк не выдал квитанцию списания", 503) };
+  }
+
+  return {
+    ok: true,
+    spendId,
+    costY: Number(result.costY) || Math.ceil(amount),
+    wallet: result.snapshot ?? null,
+    provider: row.provider,
+    modelLabel: row.display_label || row.api_id,
+    units,
+    costUsd,
+  };
+}
+
+async function refundGeneration(
+  admin: Db,
+  req: Request,
+  spendId: number,
+): Promise<unknown> {
+  if (!spendId) return null;
+  const { data, error } = await admin.rpc("wallet_refund", {
+    p_device: chatDevice(req),
+    p_spend_id: spendId,
+    p_reason: "студия: сбой",
+  });
+  if (error) {
+    console.error("wallet_refund:", error.message);
+    return null;
+  }
+  const row = data as Record<string, unknown> | null;
+  if (!row || row.ok !== true) {
+    console.error("wallet_refund: refused", row);
+    return null;
+  }
+  return row.snapshot ?? null;
+}
+
+/** Добавить снимок кошелька к JSON-ответу, не ломая CORS и статус. */
+async function withWallet(
+  res: Response,
+  wallet: unknown,
+  extra: Record<string, unknown>,
+): Promise<Response> {
+  const type = res.headers.get("content-type") ?? "";
+  if (!type.includes("application/json")) return res;
+  const body = await res.json().catch(() => null);
+  if (!body || typeof body !== "object" || Array.isArray(body)) return res;
+  return jsonResponse(
+    { ...(body as Record<string, unknown>), ...extra, ...(wallet ? { wallet } : {}) },
+    res.status,
+  );
+}
+
+function generationInputError(kind: string, body: Record<string, unknown>): Response | null {
+  if (kind === "tts") {
+    const input = typeof body.input === "string" ? body.input : "";
+    if (!input.trim()) return errorResponse("input required", 400);
+    return null;
+  }
+  const prompt = typeof body.prompt === "string" ? body.prompt : "";
+  if (!prompt.trim()) return errorResponse("prompt required", 400);
+  if (kind === "image-edit" && !body.referenceUrl) return errorResponse("referenceUrl required", 400);
+  return null;
+}
+
+/** Списать → выполнить → вернуть Y при любом не-2xx или исключении. */
+async function runPaidGeneration(
+  admin: Db,
+  req: Request,
+  isAdmin: boolean,
+  kind: string,
+  modelId: string,
+  body: Record<string, unknown>,
+  run: () => Promise<Response>,
+): Promise<Response> {
+  const invalid = generationInputError(kind, body);
+  if (invalid) return invalid;
+
+  const startedAt = Date.now();
+  const device = chatDevice(req);
+  const ip = clientIp(req) || "unknown";
+  const apiId = realModelId(modelId);
+
+  const charge = await chargeGeneration(admin, req, isAdmin, kind, modelId, body);
+  if (!charge.ok) {
+    await logAiRequest(admin, {
+      device_key: device,
+      ip,
+      is_admin: isAdmin,
+      kind,
+      provider: null,
+      model_api_id: apiId,
+      model_label: null,
+      status: "charge_failed",
+      latency_ms: Date.now() - startedAt,
+      meta: { reason: "charge", units: generationUnits(kind, body) },
+    });
+    return charge.response;
+  }
+
+  try {
+    const res = await run();
+    if (!res.ok) {
+      const wallet = await refundGeneration(admin, req, charge.spendId);
+      await logAiRequest(admin, {
+        device_key: device,
+        ip,
+        is_admin: isAdmin,
+        kind,
+        provider: charge.provider,
+        model_api_id: apiId,
+        model_label: charge.modelLabel,
+        cost_usd: null,
+        charged_y: 0,
+        charge_path: isAdmin ? "admin" : "y",
+        status: "provider_error",
+        latency_ms: Date.now() - startedAt,
+        wallet_spend_id: charge.spendId,
+        meta: {
+          units: charge.units,
+          refunded: charge.spendId > 0,
+          provider_status: res.status,
+        },
+      });
+      return await withWallet(res, wallet ?? charge.wallet, {
+        refunded: charge.spendId > 0,
+      });
+    }
+
+    await logAiRequest(admin, {
+      device_key: device,
+      ip,
+      is_admin: isAdmin,
+      kind,
+      provider: charge.provider,
+      model_api_id: apiId,
+      model_label: charge.modelLabel,
+      cost_usd: charge.costUsd,
+      charged_y: charge.costY,
+      charge_path: isAdmin ? "admin" : "y",
+      status: "ok",
+      latency_ms: Date.now() - startedAt,
+      wallet_spend_id: charge.spendId,
+      meta: { units: charge.units },
+    });
+    return await withWallet(res, charge.wallet, { spentY: charge.costY });
+  } catch (e) {
+    // Исключение после списания (обрыв сети, битый JSON провайдера) —
+    // возвращаем Y и отдаём снимок, чтобы шапка сразу показала возврат.
+    const wallet = await refundGeneration(admin, req, charge.spendId);
+    await logAiRequest(admin, {
+      device_key: device,
+      ip,
+      is_admin: isAdmin,
+      kind,
+      provider: charge.provider,
+      model_api_id: apiId,
+      model_label: charge.modelLabel,
+      cost_usd: null,
+      charged_y: 0,
+      charge_path: isAdmin ? "admin" : "y",
+      status: "exception",
+      latency_ms: Date.now() - startedAt,
+      wallet_spend_id: charge.spendId,
+      meta: {
+        units: charge.units,
+        refunded: charge.spendId > 0,
+        error: e instanceof Error ? e.name : "unknown",
+      },
+    });
+    return jsonResponse(
+      {
+        error: e instanceof Error ? e.message : "Генерация не удалась",
+        code: "provider",
+        refunded: charge.spendId > 0,
+        wallet,
+      },
+      502,
+    );
+  }
 }
 
 function dataUrlFor(mime: string | null, bytes: ArrayBuffer): string {
@@ -598,6 +1130,17 @@ Deno.serve(async (req: Request) => {
       const kind = typeof body.kind === "string" ? body.kind : "chat";
       const modelId = typeof body.modelId === "string" ? body.modelId : "";
       if (!modelId) return errorResponse("modelId required", 400);
+      const startedAt = Date.now();
+      const logDevice = chatDevice(req);
+      const logIp = clientIp(req) || "unknown";
+      const apiId = realModelId(modelId);
+
+      // Новое устройство получает welcome только в пределах IP/дневного
+      // лимита. Оценка цены кошелёк не создаёт.
+      if (kind !== "estimate") {
+        const walletDenied = await guardWalletBootstrap(admin, req, isAdmin);
+        if (walletDenied) return walletDenied;
+      }
 
       // Кто зовёт и не исчерпал ли суточную квоту. Стоит ДО провайдера:
       // отклонённый вызов не должен стоить владельцу ни цента.
@@ -608,16 +1151,28 @@ Deno.serve(async (req: Request) => {
         return await handleEstimate(admin, body);
       }
       if (kind === "image" || kind === "image-edit") {
-        return await handleImage(admin, kind, modelId, body);
+        return await runPaidGeneration(
+          admin, req, isAdmin, kind, modelId, body,
+          () => handleImage(admin, kind, modelId, body),
+        );
       }
       if (kind === "tts") {
-        return await handleTts(admin, modelId, body);
+        return await runPaidGeneration(
+          admin, req, isAdmin, kind, modelId, body,
+          () => handleTts(admin, modelId, body),
+        );
       }
       if (kind === "music" || kind === "sfx") {
-        return await handleAudio(admin, kind, modelId, body);
+        return await runPaidGeneration(
+          admin, req, isAdmin, kind, modelId, body,
+          () => handleAudio(admin, kind, modelId, body),
+        );
       }
       if (kind === "video") {
-        return await handleVideo(admin, modelId, body);
+        return await runPaidGeneration(
+          admin, req, isAdmin, kind, modelId, body,
+          () => handleVideo(admin, modelId, body),
+        );
       }
 
       const messages = Array.isArray(body.messages) ? body.messages : null;
@@ -629,9 +1184,46 @@ Deno.serve(async (req: Request) => {
       if (!studioChat?.active && !isModelAllowed(settings.allowedModels, modelId)) {
         return errorResponse("Model is not allowed", 403);
       }
+      const logProvider = studioChat?.provider ?? null;
+      const logModelLabel = studioChat?.display_label ?? modelId;
+
+      // Платный tier проверяем на сервере: прямой POST в прокси не должен
+      // обходить замок в UI. Админка не тратит кошелёк и видит все модели.
+      if (!isAdmin && (studioChat?.tier === "yume" || studioChat?.tier === "yumePro")) {
+        const deviceKey = chatDevice(req);
+        const chatPlan: PlanId = deviceKey ? await planForDevice(admin, deviceKey) : "free";
+        if (!tierAllowed(studioChat.tier as ModelTier, chatPlan)) {
+          const requiredPlan = studioChat.tier === "yumePro" ? "pro" : "yume";
+          await logAiRequest(admin, {
+            device_key: logDevice,
+            ip: logIp,
+            is_admin: isAdmin,
+            kind,
+            provider: logProvider,
+            model_api_id: apiId,
+            model_label: logModelLabel,
+            status: "plan_required",
+            charge_path: "none",
+            latency_ms: Date.now() - startedAt,
+            meta: { required_tier: studioChat.tier, plan: chatPlan },
+          });
+          return jsonResponse(
+            {
+              error:
+                requiredPlan === "pro"
+                  ? "Эта модель открывается на тарифе Yume Pro."
+                  : "Эта модель открывается на тарифе Yume.",
+              code: "plan_required",
+              requiredTier: studioChat.tier,
+              plan: chatPlan,
+            },
+            403,
+          );
+        }
+      }
 
       // Учетные данные: провайдер модели из ai_models, дефолт — вне карты.
-      const creds = resolveProvider(studioChat?.provider ?? null);
+      const creds = resolveProvider(logProvider);
       if (!creds) return errorResponse("AI not configured on server yet", 503);
 
       // Карточка персонажа (если выбран чат-персонаж) вместо общей персоны.
@@ -667,7 +1259,26 @@ Deno.serve(async (req: Request) => {
       // Списываем ДО провайдера: даже прямой POST в прокси теперь платный.
       // SQL сам выбирает карман (неделя / пакет / Y) и выдаёт квитанцию.
       const charge = await chargeChatMessage(admin, req, isAdmin, modelId);
-      if (!charge.ok) return charge.response;
+      if (!charge.ok) {
+        await logAiRequest(admin, {
+          device_key: logDevice,
+          ip: logIp,
+          is_admin: isAdmin,
+          kind,
+          provider: logProvider,
+          model_api_id: apiId,
+          model_label: logModelLabel,
+          status: "charge_failed",
+          latency_ms: Date.now() - startedAt,
+          meta: { reason: "charge" },
+        });
+        return charge.response;
+      }
+
+      const maxTokens = Math.min(
+        1200,
+        Math.max(1, Math.floor(typeof body.maxTokens === "number" ? body.maxTokens : 600)),
+      );
 
       try {
         const upstream = await fetch(`${creds.baseUrl}/chat/completions`, {
@@ -677,14 +1288,11 @@ Deno.serve(async (req: Request) => {
             Authorization: `Bearer ${creds.apiKey}`,
           },
           body: JSON.stringify({
-            model: realModelId(modelId),
+            model: apiId,
             messages: payloadMessages,
             // Клампы: клиент не может заказать «дороже, чем рассчитано».
             temperature: Math.min(2, Math.max(0, typeof body.temperature === "number" ? body.temperature : 0.9)),
-            max_tokens: Math.min(
-              1200,
-              Math.max(1, Math.floor(typeof body.maxTokens === "number" ? body.maxTokens : 600)),
-            ),
+            max_tokens: maxTokens,
             stream: false,
           }),
         });
@@ -692,6 +1300,29 @@ Deno.serve(async (req: Request) => {
         if (!upstream.ok) {
           const text = await upstream.text().catch(() => "");
           const wallet = await refundChatMessage(admin, req, charge.spendId);
+          await logAiRequest(admin, {
+            device_key: logDevice,
+            ip: logIp,
+            is_admin: isAdmin,
+            kind,
+            provider: logProvider,
+            model_api_id: apiId,
+            model_label: logModelLabel,
+            cost_usd: null,
+            charged_y: 0,
+            charge_path: chatChargePath(charge, isAdmin),
+            status: "provider_error",
+            latency_ms: Date.now() - startedAt,
+            wallet_spend_id: charge.spendId > 0 ? charge.spendId : null,
+            meta: {
+              units: charge.units,
+              from_week: charge.fromWeek,
+              from_paid: charge.fromPaid,
+              refunded: charge.spendId > 0,
+              provider_status: upstream.status,
+              max_tokens: maxTokens,
+            },
+          });
           return jsonResponse(
             {
               error: `Provider error ${upstream.status}: ${text.slice(0, 200)}`,
@@ -707,6 +1338,28 @@ Deno.serve(async (req: Request) => {
         const content: string | undefined = data?.choices?.[0]?.message?.content;
         if (!content) {
           const wallet = await refundChatMessage(admin, req, charge.spendId);
+          await logAiRequest(admin, {
+            device_key: logDevice,
+            ip: logIp,
+            is_admin: isAdmin,
+            kind,
+            provider: logProvider,
+            model_api_id: apiId,
+            model_label: logModelLabel,
+            cost_usd: null,
+            charged_y: 0,
+            charge_path: chatChargePath(charge, isAdmin),
+            status: "empty",
+            latency_ms: Date.now() - startedAt,
+            wallet_spend_id: charge.spendId > 0 ? charge.spendId : null,
+            meta: {
+              units: charge.units,
+              from_week: charge.fromWeek,
+              from_paid: charge.fromPaid,
+              refunded: charge.spendId > 0,
+              max_tokens: maxTokens,
+            },
+          });
           return jsonResponse(
             {
               error: "Empty response from provider",
@@ -718,6 +1371,32 @@ Deno.serve(async (req: Request) => {
           );
         }
 
+        const usage = tokenUsage(data);
+        await logAiRequest(admin, {
+          device_key: logDevice,
+          ip: logIp,
+          is_admin: isAdmin,
+          kind,
+          provider: logProvider,
+          model_api_id: apiId,
+          model_label: logModelLabel,
+          prompt_tokens: usage.prompt,
+          completion_tokens: usage.completion,
+          cost_usd: chatCostUsd(logProvider, apiId, usage.prompt, usage.completion),
+          charged_y: charge.costY,
+          charge_path: chatChargePath(charge, isAdmin),
+          status: "ok",
+          latency_ms: Date.now() - startedAt,
+          wallet_spend_id: charge.spendId > 0 ? charge.spendId : null,
+          meta: {
+            units: charge.units,
+            from_budget_y: charge.fromBudgetY,
+            from_week: charge.fromWeek,
+            from_paid: charge.fromPaid,
+            max_tokens: maxTokens,
+          },
+        });
+
         return jsonResponse({
           content: content.trim(),
           ...(charge.spendId > 0
@@ -726,6 +1405,7 @@ Deno.serve(async (req: Request) => {
                   spendId: charge.spendId,
                   costY: charge.costY,
                   units: charge.units,
+                  fromBudgetY: charge.fromBudgetY,
                   fromWeek: charge.fromWeek,
                   fromPaid: charge.fromPaid,
                 },
@@ -736,6 +1416,29 @@ Deno.serve(async (req: Request) => {
       } catch (e) {
         // Сбой сети/JSON после списания — возвращаем единицы по квитанции.
         await refundChatMessage(admin, req, charge.spendId);
+        await logAiRequest(admin, {
+          device_key: logDevice,
+          ip: logIp,
+          is_admin: isAdmin,
+          kind,
+          provider: logProvider,
+          model_api_id: apiId,
+          model_label: logModelLabel,
+          cost_usd: null,
+          charged_y: 0,
+          charge_path: chatChargePath(charge, isAdmin),
+          status: "exception",
+          latency_ms: Date.now() - startedAt,
+          wallet_spend_id: charge.spendId > 0 ? charge.spendId : null,
+          meta: {
+            units: charge.units,
+            from_week: charge.fromWeek,
+            from_paid: charge.fromPaid,
+            refunded: charge.spendId > 0,
+            max_tokens: maxTokens,
+            error: e instanceof Error ? e.name : "unknown",
+          },
+        });
         throw e;
       }
     }
@@ -819,6 +1522,11 @@ async function handleImage(
   const size =
     typeof body.size === "string" && /^\d+x\d+$/.test(body.size) ? body.size : "1024x1024";
   const referenceUrl = typeof body.referenceUrl === "string" ? body.referenceUrl : null;
+  // Data-URI референса (~1.8 МБ на клиенте) в base64 занимает больше; не
+  // пропускаем гигантские тела до провайдера и до аллокаций.
+  if (referenceUrl && referenceUrl.length > 12_000_000) {
+    return errorResponse("referenceUrl too large", 413);
+  }
 
   // Правка картинки работает только по референсу: без него это обычная генерация.
   if (kind === "image-edit" && !referenceUrl) {
@@ -846,7 +1554,15 @@ async function handleImage(
   // скачать результат. Схема по problembo.com/docs/dev (submit 60 req/min,
   // poll 120 req/min, storageRegion: global — чтобы результат качался быстро).
   if (/problembo\.com/.test(creds.baseUrl)) {
-    return await handleProblemboImage(creds, row.api_id, prompt, size);
+    return kind === "image-edit"
+      ? await handleProblemboImageEdit(
+          creds,
+          row.api_id,
+          prompt,
+          referenceUrl!,
+          typeof body.style === "string" ? body.style : undefined,
+        )
+      : await handleProblemboImage(creds, row.api_id, prompt, size);
   }
 
   const upstream = await fetch(`${creds.baseUrl}/images/generations`, {
@@ -895,9 +1611,134 @@ function problemboAspectRatio(size: string): string {
 }
 
 /**
- * Problembo image-gen: POST /image-gen/tasks → taskId; GET /tasks/{id} до
- * ready; END_SUCCESS → result.taskResult[0].url (скачиваем в свой data-URI,
- * провайдерские ссылки короткоживущие). Поллится максимум ~90 сек с шагом 5с.
+ * Problembo не принимает base64 в теле задачи: референс надо либо отдать
+ * публичным URL, либо загрузить в File Store и передать fileId. Клиент шлёт
+ * data-URI (фото с устройства) — здесь преваршаем его в fileId:
+ * presigned URL → PUT → upload-complete.
+ */
+async function problemboUploadReference(
+  creds: { apiKey: string; baseUrl: string },
+  referenceUrl: string,
+): Promise<string> {
+  if (!referenceUrl.startsWith("data:")) return referenceUrl;
+  const comma = referenceUrl.indexOf(",");
+  if (comma < 0) throw new Error("Некорректный референс");
+  const header = referenceUrl.slice(5, comma);
+  if (!/;base64$/i.test(header)) throw new Error("Референс должен быть base64");
+  const mime = header.split(";")[0].toLowerCase();
+  if (!["image/png", "image/jpeg", "image/webp"].includes(mime)) {
+    throw new Error("Референс: только PNG, JPEG или WebP");
+  }
+  const binary = atob(referenceUrl.slice(comma + 1));
+  if (binary.length > 8 * 1024 * 1024) throw new Error("Референс больше 8 МБ");
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  if (bytes.byteLength === 0) throw new Error("Пустой референс");
+
+  const ext = mime === "image/png" ? ".png" : mime === "image/webp" ? ".webp" : ".jpg";
+  const startRes = await fetch(`${creds.baseUrl}/files/upload-url-for-src`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${creds.apiKey}` },
+    body: JSON.stringify({
+      origFileName: `reference${ext}`,
+      fileSizeBytes: String(bytes.byteLength),
+      storageRegion: "global",
+    }),
+  });
+  if (!startRes.ok) {
+    const text = await startRes.text().catch(() => "");
+    throw new Error(`Problembo file ${startRes.status}: ${text.slice(0, 200)}`);
+  }
+  const start = (await startRes.json()) as {
+    fileId?: string;
+    uploadUrl?: string;
+    multipartPlan?: unknown;
+  };
+  if (!start.fileId || !start.uploadUrl) throw new Error("Problembo не вернул uploadUrl");
+  if (start.multipartPlan) throw new Error("Референс слишком большой для простой загрузки");
+
+  const putRes = await fetch(start.uploadUrl, { method: "PUT", body: bytes });
+  if (!putRes.ok) throw new Error(`Problembo upload ${putRes.status}`);
+
+  const completeRes = await fetch(`${creds.baseUrl}/files/upload-complete`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${creds.apiKey}` },
+    body: JSON.stringify({ fileId: start.fileId }),
+  });
+  if (!completeRes.ok) {
+    const text = await completeRes.text().catch(() => "");
+    throw new Error(`Problembo upload-complete ${completeRes.status}: ${text.slice(0, 200)}`);
+  }
+  return start.fileId;
+}
+
+/**
+ * Problembo: общий ответ картинки. Ссылки провайдера короткоживущие и часто
+ * блокируют встраивание с чужих origin — скачиваем и отдаём data-URI.
+ */
+async function problemboImageResult(url: string): Promise<Response> {
+  try {
+    const imgRes = await fetch(url);
+    if (imgRes.ok) {
+      const mime = (imgRes.headers.get("content-type") ?? "image/png").split(";")[0];
+      if (mime.startsWith("image/")) {
+        return jsonResponse({ url: dataUrlFor(mime, await imgRes.arrayBuffer()) });
+      }
+    }
+  } catch {
+    /* качаем внешнюю ссылку — отдаём как есть */
+  }
+  return jsonResponse({ url });
+}
+
+/**
+ * Problembo image-edit: POST /image-edit/tasks с sourceImageFileIds.
+ * Референс передаём URL-ом; поллинг — общий /operations (см. problemboWaitResult).
+ */
+async function handleProblemboImageEdit(
+  creds: { apiKey: string; baseUrl: string },
+  apiId: string,
+  prompt: string,
+  referenceUrl: string,
+  /** Стиль из каталога (например, nsfw у ImageGPT v3.7); без него — обычная правка. */
+  style?: string,
+): Promise<Response> {
+  let sourceFileId: string;
+  try {
+    sourceFileId = await problemboUploadReference(creds, referenceUrl);
+  } catch (e) {
+    return errorResponse(e instanceof Error ? e.message : "Problembo reference error", 502);
+  }
+  const createRes = await fetch(`${creds.baseUrl}/image-edit/tasks`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${creds.apiKey}` },
+    body: JSON.stringify({
+      modelId: apiId,
+      prompt,
+      sourceImageFileIds: [sourceFileId],
+      imageCount: 1,
+      ...(style ? { style } : {}),
+      storageRegion: "global",
+    }),
+  });
+  if (!createRes.ok) {
+    const text = await createRes.text().catch(() => "");
+    return errorResponse(`Problembo edit submit ${createRes.status}: ${text.slice(0, 200)}`, 502);
+  }
+  const created = (await createRes.json()) as { taskId?: string };
+  if (!created.taskId) return errorResponse("Problembo не вернул taskId", 502);
+
+  try {
+    const { url } = await problemboWaitResult(creds, created.taskId);
+    return await problemboImageResult(url);
+  } catch (e) {
+    return errorResponse(e instanceof Error ? e.message : "Problembo edit error", 502);
+  }
+}
+
+/**
+ * Problembo image-gen: POST /image-gen/tasks → taskId; общий поллинг
+ * /operations до SUCCEEDED → result.items[0].url.
  */
 async function handleProblemboImage(
   creds: { apiKey: string; baseUrl: string },
@@ -918,53 +1759,17 @@ async function handleProblemboImage(
   });
   if (!createRes.ok) {
     const text = await createRes.text().catch(() => "");
-    return errorResponse(
-      `Problembo submit ${createRes.status}: ${text.slice(0, 200)}`,
-      createRes.status === 429 ? 502 : 502,
-    );
+    return errorResponse(`Problembo submit ${createRes.status}: ${text.slice(0, 200)}`, 502);
   }
   const created = (await createRes.json()) as { taskId?: string };
-  const taskId = created.taskId;
-  if (!taskId) return errorResponse("Problembo не вернул taskId", 502);
+  if (!created.taskId) return errorResponse("Problembo не вернул taskId", 502);
 
-  for (let attempt = 0; attempt < 18; attempt++) {
-    await new Promise((r) => setTimeout(r, attempt === 0 ? 2000 : 5000));
-    const pollRes = await fetch(`${creds.baseUrl}/tasks/${taskId}`, {
-      headers: { Authorization: `Bearer ${creds.apiKey}` },
-    });
-    if (!pollRes.ok) continue; // транзиентная ошибка полла — пробуем дальше
-    const task = (await pollRes.json()) as {
-      status: string;
-      ready: boolean;
-      error?: { key?: string };
-      result?: { taskResult?: Array<{ url?: string }> };
-    };
-    if (!task.ready) continue;
-    if (task.status === "END_SUCCESS") {
-      const url = task.result?.taskResult?.[0]?.url;
-      if (!url) return errorResponse("Problembo: задача успешна, но без результата", 502);
-      try {
-        const imgRes = await fetch(url);
-        if (imgRes.ok) {
-          const mime = (imgRes.headers.get("content-type") ?? "image/png").split(";")[0];
-          if (mime.startsWith("image/")) {
-            return jsonResponse({ url: dataUrlFor(mime, await imgRes.arrayBuffer()) });
-          }
-        }
-      } catch {
-        /* качаем внешнюю ссылку — отдаём как есть */
-      }
-      return jsonResponse({ url });
-    }
-    return errorResponse(
-      `Problembo: ${task.status} ${task.error?.key ?? ""}`.trim(),
-      502,
-    );
+  try {
+    const { url } = await problemboWaitResult(creds, created.taskId);
+    return await problemboImageResult(url);
+  } catch (e) {
+    return errorResponse(e instanceof Error ? e.message : "Problembo image error", 502);
   }
-  return errorResponse(
-    "Problembo: задача не завершилась за отведённое окно (проверяй taskId вручную позже)",
-    502,
-  );
 }
 
 /**
@@ -1250,13 +2055,15 @@ const Y_PER_USD = 25;
 const QUOTE_MARKUP = 2.2;
 
 /**
- * Сколько истории уходит модели. Клиент присылает весь диалог, и без обрезки
- * каждый ход оплачивается заново целиком: на 100-м сообщении вход уже в 10 раз
- * дороже первого, а квота «120 сообщений в день» превращается в неограниченный
- * счёт. RP-качество живёт в последних репликах, поэтому режем хвост.
+ * Сколько истории уходит модели. После перехода на Y-оплату и удаления паков
+ * сообщений можно не экономить так жёстко: 40 реплик / 24K символов дают
+ * персонажу память в два раза длиннее прежней, а цена модели (1–2 Y) уже
+ * посчитана по худшему сценарию 10K входа + 1.2K выхода. Дальше растягивать
+ * историю нельзя без пересчёта price_y: каждый следующий ход оплачивает её
+ * заново.
  */
-const CHAT_HISTORY_TURNS = 24;
-const CHAT_HISTORY_CHARS = 12000;
+const CHAT_HISTORY_TURNS = 40;
+const CHAT_HISTORY_CHARS = 24000;
 
 /** Последние реплики истории в пределах бюджета символов. */
 function trimHistory<T extends { role: unknown; content: string }>(turns: T[]): T[] {

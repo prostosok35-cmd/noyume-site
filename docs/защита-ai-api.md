@@ -1,7 +1,7 @@
 # Защита AI-API от обхода
 
 Короткий документ «что было открыто и что теперь закрыто». Актуально на
-октябрь 2026, до появления полноценного входа на сайт.
+ноябрь 2026, до появления полноценного входа на сайт.
 
 ## В чём была дыра
 
@@ -20,10 +20,10 @@ curl -X POST .../functions/v1/ai-proxy \
 такие вызовы владелец: баланс Y и недельная квота жили в localStorage, сервер
 о них не знал. Один цикл `for i in {1..1000}` — и счёт провайдера вырос.
 
-С 11.11.2026 баланс и квота серверные (таблицы `user_wallets`, `wallet_events`,
+С 11.11.2026 баланс и Y-бюджет чата серверные (таблицы `user_wallets`, `wallet_events`,
 `wallet_chat_spends`). Сообщение чата списывает сам `ai-proxy` до вызова
 провайдера через `wallet_spend_chat`; паки, награды и админские операции идут
-через `wallet-api`. Правка localStorage не даёт ни Y, ни сообщений, а прямой
+через `wallet-api`. Правка localStorage не даёт ни Y, ни бюджета, а прямой
 POST в `ai-proxy` больше не бесплатен.
 
 ## Что теперь стоит на пути
@@ -33,12 +33,14 @@ POST в `ai-proxy` больше не бесплатен.
 | Origin | платный POST без `Origin`/`Referer` (curl, скрипт) → **403** | `guardPaidCall` в `ai-proxy` |
 | Allowlist | при секрете `ALLOWED_ORIGINS` — только перечисленные домены; `localhost` разрешён всегда | `ALLOWED_ORIGINS` |
 | Паспорт устройства | обязательный `x-device-key` (тот же, что у чатов) → **400** без него | `x-device-key` |
-| Кошелёк | баланс Y, тариф и квота сообщений в БД; списание/возврат — только через RPC | таблицы `user_wallets`, `wallet_events`, `wallet_chat_spends` |
-| Оплата чата | `ai-proxy` списывает сообщение до провайдера: неделя → пакет → Y; при 5xx/пустом ответе возвращает по квитанции | `wallet_spend_chat`, `wallet_refund_chat` |
-| Квитанции | возврат Y/сообщений возможен только по `spendId` списания, один раз | `wallet_refund`, `wallet_refund_chat` |
+| Кошелёк | баланс Y, тариф и недельный Y-бюджет чата в БД; списание/возврат — только через RPC | таблицы `user_wallets`, `wallet_events`, `wallet_chat_spends` |
+| Оплата чата | `ai-proxy` списывает реплику до провайдера: Y-бюджет → старый пакет → Y; при 5xx/пустом ответе возвращает по квитанции | `wallet_spend_chat`, `wallet_refund_chat` |
+| Тариф модели | дорогие не-Grok модели (`tier = 'yume'`) → **403** `plan_required` до списания; Grok остаётся на Free | `ai_models.tier`, `ai-proxy` |
+| Квитанции | возврат Y/бюджета возможен только по `spendId` списания, один раз | `wallet_refund`, `wallet_refund_chat` |
 | Суточные квоты | по устройству и по IP, считается в БД атомарно → **429** сверх лимита | таблица `ai_usage`, RPC `ai_usage_consume` |
 | Клампы | `max_tokens ≤ 1200`, `temperature 0…2`, история и промпты уже обрезаются на сервере | `ai-proxy` |
 | Ключи | провайдерские ключи только в Secrets, в ответах не появляются | `AI_API_KEY`, `AI_PROVIDERS_JSON` |
+| Журнал | токены, себестоимость и списание по каждому платному запросу; без промптов и ответов | таблица `ai_request_log` |
 
 Лимиты (в сутки, на один `kind`):
 
@@ -166,6 +168,54 @@ order by calls desc;
 ```sql
 delete from public.ai_usage where device_key = 'dk_...' and day = current_date;
 ```
+
+## Журнал расходов
+
+С 14.11.2026 `ai-proxy` пишет в `public.ai_request_log` одну строку на каждый
+платный запрос: устройство, IP, `kind`, провайдер, модель, `prompt_tokens`,
+`completion_tokens`, `cost_usd`, `cost_rub`, `charged_y`, `charge_path`
+(`week` / `pack` / `mixed` / `y` / `admin` / `none`), статус, задержку и
+короткий `meta`. Промпты, ответы, ключи и пользовательский текст туда не
+попадают. Таблица закрыта RLS без политик: `anon` и `authenticated` её не
+видят, пишет только `service_role` из edge-функции.
+
+```sql
+-- Расход и маржа по моделям за сегодня
+select model_api_id,
+       count(*) as requests,
+       sum(prompt_tokens) as input_tokens,
+       sum(completion_tokens) as output_tokens,
+       round(sum(cost_usd), 4) as cost_usd,
+       sum(charged_y) as charged_y
+from public.ai_request_log
+where day = (now() at time zone 'utc')::date
+  and status = 'ok'
+group by model_api_id
+order by cost_usd desc;
+
+-- Ошибки и возвраты
+select status, charge_path, count(*)
+from public.ai_request_log
+where day = (now() at time zone 'utc')::date
+  and status <> 'ok'
+group by status, charge_path
+order by count desc;
+
+-- Чистка старых строк (по умолчанию 90 дней)
+select public.ai_request_log_prune(90);
+```
+
+Логирование best-effort: если вставка не удалась, ошибка уйдёт в console, а
+ответ пользователю всё равно вернётся. Таблица растёт на каждый платный
+запрос, поэтому `ai_request_log_prune` стоит повесить на `pg_cron` (например,
+раз в сутки, хранить 90 дней).
+
+Проверено 14.11.2026 на живом проекте: `GET /ai-proxy` — 200; POST с тестовым
+`x-device-key` дошёл до провайдера, получил 402, списание 1 Y вернулось, а в
+`ai_request_log` появилась строка `provider_error` с `provider=ofox`,
+`model_api_id=openai/gpt-6-luna`, `charge_path=y`, `charged_y=0`,
+`wallet_spend_id` и `provider_status=402`. Тестовые кошелёк, bootstrap и
+строка лога удалены.
 
 ## Что этот слой не решает
 

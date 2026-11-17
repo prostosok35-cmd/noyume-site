@@ -11,10 +11,12 @@ import {
 import { useRouter } from '@/router/Router';
 import { useLang } from '@/context/LanguageContext';
 import { useCatalog } from '@/context/CatalogContext';
+import { useAdultMode } from '@/context/AdultModeContext';
 import { rarityStars, rarityInfo, type Rarity } from '@/data/content';
 import SmartImage from '@/components/SmartImage';
 import PackCard from '@/components/PackCard';
 import PackPreviewGrid from '@/components/PackPreviewGrid';
+import AgeConfirmModal from '@/components/AgeConfirmModal';
 
 interface PackDetailProps {
   packId: string;
@@ -23,8 +25,10 @@ interface PackDetailProps {
 export default function PackDetail({ packId }: PackDetailProps) {
   const { navigate, params } = useRouter();
   const { t } = useLang();
+  const { adult, enable } = useAdultMode();
   // ?buy=1 — arrives from an artwork pin; open the checkout immediately.
   const [checkoutOpen, setCheckoutOpen] = useState(params.buy === '1');
+  const [ageOpen, setAgeOpen] = useState(false);
   const { packs, characters, worlds } = useCatalog();
   const pack = packs.find((p) => p.id === packId);
 
@@ -56,6 +60,46 @@ export default function PackDetail({ packId }: PackDetailProps) {
   const relatedPacks = packs.filter(
     (p) => p.characterId === pack.characterId && p.id !== pack.id
   );
+
+  // 18+ пак: без взрослого режима не показываем ни обложку, ни превью.
+  if (pack.isAdult && !adult) {
+    return (
+      <div className="relative z-10 px-4 sm:px-6 lg:px-8 pt-24 pb-12">
+        <div className="max-w-3xl mx-auto">
+          <button onClick={() => navigate('packs')} className="btn-outline mb-6 text-xs">
+            <ArrowLeft size={14} /> {t.packs.title}
+          </button>
+          <div className="relative rounded-2xl overflow-hidden border border-white/10 min-h-[420px]">
+            <SmartImage
+              src={pack.cover}
+              alt={t.packs.adultLocked}
+              fallbackLabel="18+"
+              className="absolute inset-0 w-full h-full object-cover blur-2xl scale-110 opacity-60"
+            />
+            <div className="absolute inset-0 bg-graphite-950/60" />
+            <div className="relative flex flex-col items-center justify-center text-center p-8 min-h-[420px]">
+              <span className="badge bg-red-500/80 text-white border border-red-300/30 mb-3">18+</span>
+              <h1 className="font-display text-2xl font-bold text-white">
+                {character?.name ?? 'Pack'} #{String(pack.number).padStart(2, '0')}
+              </h1>
+              <p className="mt-2 text-sm text-graphite-300 max-w-sm">{t.packs.adultLocked}</p>
+              <button onClick={() => setAgeOpen(true)} className="btn-primary mt-6 text-sm">
+                {t.age.enable}
+              </button>
+            </div>
+          </div>
+        </div>
+        <AgeConfirmModal
+          open={ageOpen}
+          onAccept={() => {
+            enable(true);
+            setAgeOpen(false);
+          }}
+          onClose={() => setAgeOpen(false)}
+        />
+      </div>
+    );
+  }
 
   return (
     <div className="relative z-10 px-4 sm:px-6 lg:px-8 pt-24 pb-12">
@@ -136,6 +180,27 @@ export default function PackDetail({ packId }: PackDetailProps) {
             <p className="mt-5 text-graphite-300 leading-relaxed">
               {pack.description}
             </p>
+
+            {/* Характеристики из админки: пары «название → значение», как
+                на карточке товара в маркетплейсе. Пустые строки не выводим. */}
+            {pack.attributes && pack.attributes.length > 0 && (
+              <div className="mt-6 overflow-hidden rounded-xl border border-white/10 bg-graphite-900/50">
+                <p className="border-b border-white/5 px-4 py-2.5 text-xs font-semibold uppercase tracking-wide text-graphite-400">
+                  {t.packDetail.specs}
+                </p>
+                <dl className="divide-y divide-white/5">
+                  {pack.attributes.map((attr, i) => (
+                    <div
+                      key={`${attr.label}-${i}`}
+                      className="flex items-start justify-between gap-4 px-4 py-2.5 text-sm"
+                    >
+                      <dt className="text-graphite-400">{attr.label}</dt>
+                      <dd className="text-right font-medium text-graphite-100">{attr.value}</dd>
+                    </div>
+                  ))}
+                </dl>
+              </div>
+            )}
 
             <div className="mt-6 grid grid-cols-2 gap-3">
               <div className="card p-4">

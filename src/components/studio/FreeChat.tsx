@@ -4,9 +4,13 @@ import { useLang } from '@/context/LanguageContext';
 import { useYume } from '@/context/YumeContext';
 import { useAdultMode } from '@/context/AdultModeContext';
 import { MAX_MESSAGES_PER_CHAT } from '@/services/chatEngine';
-import { fetchChatModels, priceForModel, type StudioModel } from '@/services/aiModels';
+import {
+  fetchChatModels,
+  isChatModelAvailable,
+  priceForModel,
+  type StudioModel,
+} from '@/services/aiModels';
 import ChatModelMenu from '@/components/chat/ChatModelMenu';
-import ChatTopUp from '@/components/chat/ChatTopUp';
 import {
   ChatPaymentError,
   chatCompletion,
@@ -60,6 +64,7 @@ export default function FreeChat() {
   const [confirmDeleteKey, setConfirmDeleteKey] = useState<string | null>(null);
   const thinkingRef = useRef(false);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
 
   const refreshList = () => setChatList(listConversations().filter((c) => c.key.startsWith('studio:')));
 
@@ -118,28 +123,40 @@ export default function FreeChat() {
     };
   }, [configured]);
 
-  // 18+-модель стала недоступна — сбрасываем выбор
+  // 18+ или тариф сделали выбранную модель недоступной — уводим на первую
+  // открытую. Закрытые модели остаются в меню с замком, но выбрать их нельзя.
   useEffect(() => {
-    const m = models.find((x) => x.id === modelId);
-    if (m?.rating === 'adult' && !adult) {
-      const free = models.find((x) => x.rating === 'sfw');
-      setModelId(free ? free.id : '');
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [adult, models]);
+    if (models.length === 0) return;
+    setModelId((cur) => {
+      const selected = models.find((x) => x.id === cur);
+      if (selected && isChatModelAvailable(selected, plan, adult)) return cur;
+      const usable = models.filter((m) => isChatModelAvailable(m, plan, adult));
+      return (usable.find((m) => m.health_status !== 'down') ?? usable[0])?.id ?? '';
+    });
+  }, [adult, models, plan]);
 
   useEffect(() => {
     if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
   }, [messages, thinking]);
+
+  // Поле ввода растёт под длинную реплику, но не выше 10 строк.
+  useEffect(() => {
+    const el = inputRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
+  }, [draft]);
 
   const visibleModels = models.filter((m) => m.rating === 'sfw' || adult);
   // Без 18+ Venice-модели исчезают целиком: показываем, сколько скрыто,
   // иначе кажется, что в каталоге только Vibecode.
   const hiddenAdult = adult ? 0 : models.filter((m) => m.rating === 'adult').length;
 
-  /// Цена сообщения сверх бесплатного лимита — по цене выбранной модели
+  /// Цена реплики сверх Y-бюджета — по цене выбранной модели
   /// (в каталоге может быть дороже базовой, тогда и спишется столько же).
-  const activeModel = models.find((m) => m.id === modelId);
+  const activeModel = models.find(
+    (m) => m.id === modelId && isChatModelAvailable(m, plan, adult),
+  );
   const chatCost = activeModel ? priceForModel(activeModel, plan) : chat.costY;
 
   const persist = (next: StoredChat['messages']) => {
@@ -213,12 +230,11 @@ export default function FreeChat() {
     }
     if (thinkingRef.current) return;
     setError(null);
-    // Недельную квоту, пакет или Y списывает сам ai-proxy перед вызовом
-    // провайдера — клиент больше не может отправить сообщение бесплатно.
+    // Недельный Y-бюджет, старый пакет или баланс Y списывает сам ai-proxy
+    // перед вызовом провайдера — клиент не может отправить сообщение бесплатно.
 
     const userMsg = msg('user', text);
     setDraft('');
-    if (key) saveDraft(key, '');
     if (key) saveDraft(key, '');
     const next = [...messages, userMsg];
     setMessages(next);
@@ -234,10 +250,13 @@ export default function FreeChat() {
       );
       persist([...next, msg('assistant', answer)]);
     } catch (e) {
+      const message = e instanceof Error ? e.message : String(e);
       setError(
         e instanceof ChatPaymentError
           ? t.chat.notEnough(e.need)
-          : providerErrorMessage(e, t.chat.unknownError),
+          : /not configured|ключ провайдера не настроен/i.test(message)
+            ? t.chat.notConnected
+            : providerErrorMessage(e, t.chat.unknownError),
       );
       // Сбой: не теряем юзер-сообщение, сохраняем его в диалог
       if (key) {
@@ -246,7 +265,7 @@ export default function FreeChat() {
       }
       setMessages(next);
     } finally {
-      // Прокси уже списал/вернул квоту — обновляем снимок кошелька.
+      // Прокси уже списал/вернул Y-бюджет — обновляем снимок кошелька.
       void refresh();
       setThinking(false);
       thinkingRef.current = false;
@@ -288,8 +307,6 @@ export default function FreeChat() {
           />
         </div>
       </div>
-
-      <ChatTopUp className="m-3" />
 
       <div className="flex">
         {/* Сайдбар «Мои чаты» (как в ChatGPT) — всегда виден, чтобы «+» был доступен с пустым списком */}
@@ -430,25 +447,35 @@ export default function FreeChat() {
             </div>
           )}
 
-          <div className="p-4 border-t border-white/10 flex items-center gap-2">
-            <input
+          <div className="p-4 border-t border-white/10 flex items-end gap-2">
+            <textarea
+              ref={inputRef}
+              rows={1}
               value={draft}
               onChange={(e) => {
                 setDraft(e.target.value);
                 if (convKey) saveDraft(convKey, e.target.value); // черновик своего чата
               }}
               onKeyDown={(e) => {
-                if (e.key === 'Enter') send();
+                // Enter — отправить, Shift+Enter — перенос строки.
+                if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                  e.preventDefault();
+                  void send();
+                }
               }}
               placeholder={t.chat.placeholder}
               disabled={!configured}
-              className="flex-1 min-w-0 rounded-xl bg-graphite-800/60 border border-white/10 px-4 py-2.5 text-sm text-white placeholder:text-graphite-500 focus:outline-none focus:border-yume-400/40 disabled:opacity-50"
+              className="flex-1 min-w-0 resize-none max-h-40 rounded-xl bg-graphite-800/60 border border-white/10 px-4 py-2.5 text-sm leading-relaxed text-white placeholder:text-graphite-500 focus:outline-none focus:border-yume-400/40 disabled:opacity-50"
             />
             <button
               onClick={send}
               disabled={thinking || !configured}
               className="btn-primary shrink-0 disabled:opacity-50 disabled:cursor-not-allowed"
-              title={t.chat.costPerMessage(chatCost)}
+              title={
+                chat.freeLeft > 0
+                  ? `${t.chat.freeSend} · ${chat.freeLeft}/${chat.freeTotal} Y`
+                  : t.chat.costPerMessage(chatCost)
+              }
             >
               <Send size={16} />
             </button>

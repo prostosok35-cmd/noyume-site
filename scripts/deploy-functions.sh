@@ -31,4 +31,9 @@ npx supabase functions deploy wallet-api \
   --project-ref "$PROJECT_REF" \
   --use-api --no-verify-jwt
 
+echo "==> Deploy user-media"
+npx supabase functions deploy user-media \
+  --project-ref "$PROJECT_REF" \
+  --use-api --no-verify-jwt
+
 echo "==> Готово. Секреты: OFOX_API_KEY, PROBLEMBO_API_TOKEN, ALLOWED_ORIGINS, ADMIN_PASSWORD."
