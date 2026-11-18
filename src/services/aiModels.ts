@@ -110,24 +110,6 @@ export function chatMessageKopecks(
   return Math.max(1, Math.ceil(usd * KOPECKS_PER_USD));
 }
 
-/** Сколько типичных реплик этой модели влезает в остаток бюджета. */
-export function chatMessagesForBudget(kopecks: number, m: StudioModel): number {
-  if (!Number.isFinite(kopecks) || kopecks <= 0) return 0;
-  return Math.max(0, Math.floor(kopecks / chatMessageKopecks(m)));
-}
-
-/**
- * Ориентир по дешёвой модели — для общего счётчика. 3 копейки за реплику:
- * GLM Flash на роллплее с памятью (≈4K входа + 600 выхода). Раньше делили
- * на 5 и показывали «≈10/70/200», хотя реально выходит 16/116/333.
- */
-export const BASE_CHAT_KOPECKS = 3;
-
-export function baseChatMessages(kopecks: number): number {
-  if (!Number.isFinite(kopecks) || kopecks <= 0) return 0;
-  return Math.max(0, Math.floor(kopecks / BASE_CHAT_KOPECKS));
-}
-
 /** Модели чата (kind='chat') — для выпадающего выбора в чате и студии. */
 export async function fetchChatModels(): Promise<StudioModel[]> {
   const rows = await fetchStudioModels();

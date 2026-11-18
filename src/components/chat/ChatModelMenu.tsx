@@ -2,9 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { createPortal } from 'react-dom';
 import { ChevronDown, Check, AlertTriangle, Lock, Search, X } from 'lucide-react';
 import {
-  baseChatMessages,
   chatMessageKopecks,
-  chatMessagesForBudget,
   providerRank,
   studioModelLabel,
   type StudioModel,
@@ -692,7 +690,7 @@ export default function ChatModelMenu({
                             {vendor.list.map((model) => {
                               const isDown = model.health_status === 'down';
                               const allowed = isModelAllowed(model.tier, plan);
-                              const cost = chatMessagesForBudget(freeLeft ?? 0, model);
+                              const priceKopecks = chatMessageKopecks(model);
                               const uncensored = isUncensored(model);
                               const note =
                                 modelNote(model.api_id, lang) ??
@@ -745,9 +743,9 @@ export default function ChatModelMenu({
                                     ) : (
                                       <span
                                         className="shrink-0 whitespace-nowrap text-[11px] text-yume-300"
-                                        title={`≈${chatMessageKopecks(model)} коп. за типичную реплику`}
+                                        title={t.chat.freeRepliesLine(priceKopecks, freeLeft ?? 0, freeTotal ?? dailyChatKopecks(plan), chatBalance)}
                                       >
-                                        ◆ ≈{cost}
+                                        ≈{priceKopecks} {t.chat.kopecksUnit}
                                       </span>
                                     )}
                                     {model.id === value && (
@@ -778,8 +776,8 @@ export default function ChatModelMenu({
               <p className="shrink-0 border-t border-white/5 px-3 py-2 text-[10px] text-graphite-600">
                 {freeLeft && freeLeft > 0
                   ? t.chat.freeLimitNote(
-                      baseChatMessages(freeLeft),
-                      baseChatMessages(freeTotal ?? dailyChatKopecks(plan)),
+                      freeLeft,
+                      freeTotal ?? dailyChatKopecks(plan),
                       chatBalance,
                     )
                   : chatBalance > 0

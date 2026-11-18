@@ -4,7 +4,6 @@ import { X, Coins, MessageCircle, ArrowRight } from 'lucide-react';
 import { useRouter } from '@/router/Router';
 import { useYume } from '@/context/YumeContext';
 import { useLang } from '@/context/LanguageContext';
-import { baseChatMessages } from '@/services/aiModels';
 import {
   GEN_Y_PACKS,
   PLANS,
@@ -47,10 +46,10 @@ export default function YumePanel({ open, onClose }: YumePanelProps) {
     100,
     Math.round((chat.earnedY / Math.max(1, chat.earnedYCap)) * 100),
   );
-  // Ориентир по дешёвой модели: точное число зависит от выбранной модели.
-  const baseLeft = baseChatMessages(chat.costLeft);
-  const baseTotal = baseChatMessages(chat.costTotal);
-  const baseUsed = baseChatMessages(chat.costUsed);
+  // Дневной бюджет и расход — в копейках, как их списывает сервер.
+  const baseLeft = chat.costLeft;
+  const baseTotal = chat.costTotal;
+  const baseUsed = chat.costUsed;
 
   // Фикс бага «панель обрезается при скролле колесиком»: открытая панель
   // блокирует скролл фона (тело и один общий overflow-lock на window),
@@ -120,12 +119,10 @@ export default function YumePanel({ open, onClose }: YumePanelProps) {
               <p className="font-display text-2xl font-bold text-white flex items-center justify-center gap-1.5">
                 <MessageCircle size={16} className="text-sky-300" />
                 {baseLeft}
-                <span className="text-sm text-graphite-500">{t.chat.messagesUnit}</span>
+                <span className="text-sm text-graphite-500">{t.chat.kopecksUnit}</span>
               </p>
               <p className="text-[10px] text-graphite-500 mt-1">
-                {chat.balance > 0
-                  ? t.yume.chatWallet(chat.balance)
-                  : t.yume.chatWeek(baseLeft, baseTotal)}
+                {t.yume.chatWeek(baseLeft, baseTotal)}
               </p>
             </div>
           </div>
@@ -189,13 +186,6 @@ export default function YumePanel({ open, onClose }: YumePanelProps) {
                 </div>
               )}
 
-              {chat.paid > 0 && (
-                <div>
-                  <p className="text-xs text-graphite-200">{t.yume.chatPaid(chat.paid)}</p>
-                  <p className="text-[10px] text-graphite-500 mt-0.5">{t.yume.chatPaidHint}</p>
-                </div>
-              )}
-
               <p className="text-[10px] text-graphite-600 border-t border-white/5 pt-2">
                 {t.yume.chatCapHint(capList)}
               </p>
@@ -218,7 +208,7 @@ export default function YumePanel({ open, onClose }: YumePanelProps) {
                     : t.yume.packLine()}
               </p>
               <p className="text-[11px] text-graphite-400 mt-1">
-                {t.yume.packAuto(claim.nextChatY, baseChatMessages(claim.dailyChatKopecks))}
+                {t.yume.packAuto(claim.nextChatY, claim.dailyChatKopecks)}
               </p>
               <p className="text-[11px] text-yume-200 mt-2">
                 🔥 {claim.claimedToday ? t.yume.streak(claim.streak) : t.yume.streakHint(claim.streak)}

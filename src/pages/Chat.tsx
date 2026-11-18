@@ -5,7 +5,6 @@ import { useYume } from '@/context/YumeContext';
 import { useAdultMode } from '@/context/AdultModeContext';
 import { MAX_MESSAGES_PER_CHAT } from '@/services/chatEngine';
 import {
-  baseChatMessages,
   chatMessageKopecks,
   fetchChatModels,
   isChatModelAvailable,
@@ -418,8 +417,6 @@ export default function Chat() {
     const visibleModels = models.filter((m) => m.rating === 'sfw' || adult);
     const selectedModel = models.find((m) => m.id === modelId && modelAllowed(m));
     const perMessageKopecks = selectedModel ? chatMessageKopecks(selectedModel) : 5;
-    const messagesLeft = Math.max(0, Math.floor(chat.costLeft / perMessageKopecks));
-    const messagesTotal = Math.max(1, Math.floor(chat.costTotal / perMessageKopecks));
     return (
       <ConversationView
         active={view.character}
@@ -439,8 +436,6 @@ export default function Chat() {
         hiddenAdult={adult ? 0 : models.filter((m) => m.rating === 'adult').length}
         modelId={activeAllowed() ? modelId : ''}
         plan={plan}
-        chatFreeLeft={messagesLeft}
-        chatFreeTotal={messagesTotal}
         chatBudgetLeft={chat.costLeft}
         chatBudgetTotal={chat.costTotal}
         chatBalance={chat.balance}
@@ -472,7 +467,7 @@ export default function Chat() {
     worldFilter !== 'all' && characters.every((c) => c.world_id !== worldFilter);
 
   return (
-    <div className="relative z-10 px-4 sm:px-6 lg:px-8 pt-24 pb-16 min-h-screen">
+    <div className="relative z-10 h-full overflow-y-auto overscroll-contain bg-graphite-950 px-4 pb-10 pt-24 sm:px-6 lg:px-8">
       <div className="max-w-5xl mx-auto">
         <div className="flex items-start justify-between gap-4 mb-5 reveal">
           <div>
@@ -482,13 +477,13 @@ export default function Chat() {
           <div
             className="flex items-center gap-1.5 text-sm font-semibold text-yume-200"
             title={t.chat.freeLimitNote(
-              baseChatMessages(chat.costLeft),
-              baseChatMessages(chat.costTotal),
+              chat.costLeft,
+              chat.costTotal,
               chat.balance,
             )}
           >
             <Sparkles size={14} className="text-yume-400" />
-            {t.chat.messagesShort(baseChatMessages(chat.costLeft))}
+            {t.chat.kopecksShort(chat.costLeft)}
             {chat.balance > 0 && (
               <span className="text-graphite-400">+{chat.balance} Y</span>
             )}

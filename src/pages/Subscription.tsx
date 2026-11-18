@@ -18,27 +18,21 @@ import {
   CHAT_Y_PACKS,
   PLANS,
   PLAN_ORDER,
-  chatGiftY,
+  dailyChatKopecks,
   planPriceY,
   type PlanId,
   type PlanPeriod,
 } from '@/constants/economy';
 import { walletAction } from '@/services/wallet';
 
-/** Реплики в день по тарифам: роллплей ≈4K входа + 600 выхода. */
-const REPLIES: Record<PlanId, readonly number[]> = {
-  free: [16, 5, 3, 1, 0, 0],
-  yume: [116, 35, 23, 12, 5, 2],
-  pro: [333, 100, 66, 37, 14, 7],
-};
-
+/** Ориентир по цене реплики: 2K входа + 500 выхода, копейки. */
 const MODELS = [
-  { ru: 'GLM Flash', en: 'GLM Flash' },
-  { ru: 'GLM Flash без цензуры', en: 'GLM Flash uncensored' },
-  { ru: 'DeepSeek V4.1 Flash', en: 'DeepSeek V4.1 Flash' },
-  { ru: 'Claude Sonnet 5', en: 'Claude Sonnet 5' },
-  { ru: 'Claude Opus 5', en: 'Claude Opus 5' },
-  { ru: 'Gemini 3.1 Pro', en: 'Gemini 3.1 Pro' },
+  { ru: 'GLM Flash', en: 'GLM Flash', kopecks: 2 },
+  { ru: 'GLM Flash без цензуры', en: 'GLM Flash uncensored', kopecks: 7 },
+  { ru: 'DeepSeek V4.1 Flash', en: 'DeepSeek V4.1 Flash', kopecks: 10 },
+  { ru: 'Claude Sonnet 5', en: 'Claude Sonnet 5', kopecks: 18 },
+  { ru: 'Claude Opus 5', en: 'Claude Opus 5', kopecks: 44 },
+  { ru: 'Gemini 3.1 Pro', en: 'Gemini 3.1 Pro', kopecks: 83 },
 ] as const;
 
 function SectionTitle({
@@ -343,75 +337,47 @@ export default function Subscription() {
           </div>
         </section>
 
-        {/* Replies per day */}
+        {/* Daily budget in kopecks + reply price */}
         <section className="reveal">
           <SectionTitle
             icon={<MessageCircle size={18} />}
             title={t.subscriptions.messagesTitle}
             sub={t.subscriptions.messagesSub}
           />
-          <div className="overflow-x-auto rounded-2xl border border-white/10">
-            <table className="w-full min-w-[680px] text-sm">
-              <thead>
-                <tr className="bg-graphite-800/70 text-left">
-                  <th className="px-4 py-3 font-semibold text-graphite-300">
-                    {t.subscriptions.model}
-                  </th>
-                  {PLAN_ORDER.map((id) => (
-                    <th
-                      key={id}
-                      className={`px-4 py-3 font-semibold ${
-                        plan === id ? 'text-yume-200' : 'text-white'
-                      }`}
-                    >
-                      {t.subscriptions.plans[id].name}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {MODELS.map((model, row) => (
-                  <tr key={model.en} className="border-t border-white/5">
-                    <td className="px-4 py-3 text-graphite-300">{model[lang]}</td>
-                    {PLAN_ORDER.map((id) => (
-                      <td key={id} className="px-4 py-3">
-                        <span
-                          className={`inline-flex min-w-8 justify-center rounded-lg px-2 py-1 text-xs font-semibold ${
-                            plan === id
-                              ? 'bg-yume-500/15 text-yume-200'
-                              : REPLIES[id][row] > 0
-                                ? 'bg-white/5 text-graphite-200'
-                                : 'text-graphite-600'
-                          }`}
-                        >
-                          {REPLIES[id][row] > 0 ? `≈${REPLIES[id][row]}` : '—'}
-                        </span>
-                      </td>
-                    ))}
-                  </tr>
-                ))}
-                <tr className="border-t border-white/5 bg-graphite-900/40">
-                  <td className="px-4 py-3 text-graphite-300">
-                    {t.subscriptions.giftPerDay}
-                  </td>
-                  {PLAN_ORDER.map((id) => (
-                    <td key={id} className="px-4 py-3 text-xs font-semibold text-yume-200">
-                      {t.subscriptions.giftValue(chatGiftY(id))}
-                    </td>
-                  ))}
-                </tr>
-                <tr className="border-t border-white/5">
-                  <td className="px-4 py-3 text-graphite-300">
-                    {t.subscriptions.piggyBank}
-                  </td>
-                  {PLAN_ORDER.map((id) => (
-                    <td key={id} className="px-4 py-3 text-xs font-semibold text-graphite-200">
-                      {PLANS[id].earnedYCap} Y
-                    </td>
-                  ))}
-                </tr>
-              </tbody>
-            </table>
+          <div className="grid sm:grid-cols-3 gap-3">
+            {PLAN_ORDER.map((id) => (
+              <div
+                key={id}
+                className={`rounded-2xl border p-5 ${
+                  plan === id
+                    ? 'border-yume-400/50 bg-yume-500/10'
+                    : 'border-white/10 bg-graphite-800/40'
+                }`}
+              >
+                <p className="text-xs uppercase tracking-wider text-graphite-400">
+                  {t.subscriptions.plans[id].name}
+                </p>
+                <p className="mt-2 font-display text-2xl font-bold text-white">
+                  {t.subscriptions.chatBudgetPerDay(dailyChatKopecks(id))}
+                </p>
+                <p className="mt-1 text-[11px] text-graphite-500">
+                  {t.subscriptions.budgetHint}
+                </p>
+              </div>
+            ))}
+          </div>
+          <div className="mt-4 rounded-2xl border border-white/10 bg-graphite-800/40 overflow-hidden">
+            {MODELS.map((model) => (
+              <div
+                key={model.en}
+                className="flex items-center justify-between gap-3 border-b border-white/5 px-4 py-2.5 text-sm last:border-0"
+              >
+                <span className="text-graphite-300">{model[lang]}</span>
+                <span className="shrink-0 font-semibold text-yume-200">
+                  ≈{model.kopecks} {t.chat.kopecksUnit}
+                </span>
+              </div>
+            ))}
           </div>
           <p className="mt-2 text-[11px] text-graphite-500">{t.subscriptions.estimateNote}</p>
         </section>

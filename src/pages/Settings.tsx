@@ -3,7 +3,6 @@ import { Check, Coins, Database, Languages, ShieldAlert, Trash2 } from 'lucide-r
 import { useRouter } from '@/router/Router';
 import { useLang, type Lang } from '@/context/LanguageContext';
 import { useYume } from '@/context/YumeContext';
-import { baseChatMessages } from '@/services/aiModels';
 import { useAdultMode } from '@/context/AdultModeContext';
 import { clearGenerations } from '@/data/generations';
 import AgeConfirmModal from '@/components/AgeConfirmModal';
@@ -176,8 +175,8 @@ export default function Settings() {
               <span className="text-sm text-graphite-400">{t.settings.chatBalance}</span>
               <span className="flex items-center gap-1.5 font-display text-xl text-sky-300">
                 <span className="text-sky-300">✦</span>
-                {baseChatMessages(chat.costLeft)}{' '}
-                <span className="text-sm text-graphite-500">{t.chat.messagesUnit}</span>
+                {chat.costLeft}{' '}
+                <span className="text-sm text-graphite-500">{t.chat.kopecksUnit}</span>
                 {chat.balance > 0 && (
                   <span className="text-[11px] font-normal text-graphite-500">
                     ({t.yume.chatWallet(chat.balance)})
@@ -196,7 +195,7 @@ export default function Settings() {
                 </p>
                 <p className="text-xs text-graphite-400 mt-0.5">
                   {t.settings.rewardWeekly(
-                    baseChatMessages(claim.dailyChatKopecks),
+                    claim.dailyChatKopecks,
                     claim.nextChatY,
                   )}
                 </p>

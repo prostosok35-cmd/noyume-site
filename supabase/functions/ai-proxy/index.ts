@@ -598,6 +598,11 @@ async function loadCharacterCard(
  * правилами (эмоции, неожиданные реакции) + случай брошенный на сервере.
  */
 function buildCharacterSystem(card: CharacterCard, spontaneousThisTurn: boolean): string {
+  // Длина ответа: без этой строки модель писала длинные сцены и упиралась
+  // в max_tokens, обрывая фразу на полуслове. 350 слов — комфортный размер
+  // реплики, который помещается в лимит даже на дешёвых моделях.
+  const lengthRule =
+    "Длина ответа: обычно 2–4 абзаца, до ~250 слов. Русский текст занимает больше токенов, поэтому не растягивай сцену: не обрывай её на полуслове и закончи мысль короче, если чувствуешь, что лимит близко.";
   const parts: string[] = [];
   const base = card.system_prompt?.trim();
   parts.push(
@@ -607,6 +612,7 @@ function buildCharacterSystem(card: CharacterCard, spontaneousThisTurn: boolean)
   if (card.personality?.trim()) parts.push(`Личность: ${card.personality.trim()}`);
   if (card.scenario?.trim()) parts.push(`Сценарий текущей сцены: ${card.scenario.trim()}`);
   if (card.mood?.trim()) parts.push(`Твоё нынешнее состояние и настроение: ${card.mood.trim()}`);
+  parts.push(lengthRule);
   if (card.example_dialogue?.trim())
     parts.push(
       `Примеры того, как персонаж разговаривает (стиль держи тот же):\n${card.example_dialogue.trim()}`,
@@ -718,6 +724,14 @@ function resolveProvider(provider: string | null): { apiKey: string; baseUrl: st
  * отвечали 500.
  */
 const PROVIDER_RANK: Record<string, number> = { vibecode: 0, problembo: 1, ofox: 2 };
+
+/**
+ * Сколько ждём провайдера на одну реплику. Без этого зависший upstream
+ * держал запрос до лимита функции, а клиент всё это время показывал
+ * «печатает». 45 секунд — выше типичного ответа даже флагманов, но заметно
+ * меньше, чем человек готов ждать молча.
+ */
+const CHAT_TIMEOUT_MS = 45_000;
 
 async function loadStudioModel(
   admin: Db,
@@ -1453,21 +1467,66 @@ Deno.serve(async (req: Request) => {
       }
 
       try {
-        const upstream = await fetch(`${creds.baseUrl}/chat/completions`, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${creds.apiKey}`,
+        // Claude у Vibecode доступен только в Anthropic-формате /v1/messages.
+        // Остальные модели — обычный OpenAI chat/completions.
+        const isAnthropic = logProvider === "vibecode" && /^claude-/.test(apiId);
+        const temperature = Math.min(
+          2,
+          Math.max(0, typeof body.temperature === "number" ? body.temperature : 0.9),
+        );
+        const systemText = payloadMessages
+          .filter((m) => m.role === "system")
+          .map((m) => m.content)
+          .join("\n\n");
+        const anthropicMessages: Array<{ role: string; content: string }> = [];
+        if (isAnthropic) {
+          // Anthropic требует чередование ролей: склеиваем подряд идущие
+          // реплики одного автора, иначе 400 на длинной истории.
+          for (const m of payloadMessages) {
+            if (m.role === "system") continue;
+            const last = anthropicMessages[anthropicMessages.length - 1];
+            if (last && last.role === m.role) last.content += `\n\n${m.content}`;
+            else anthropicMessages.push({ role: m.role, content: m.content });
+          }
+        }
+
+        const upstream = await fetch(
+          `${creds.baseUrl}${isAnthropic ? "/messages" : "/chat/completions"}`,
+          {
+            method: "POST",
+            headers: isAnthropic
+              ? {
+                  "Content-Type": "application/json",
+                  "anthropic-version": "2023-06-01",
+                  "x-api-key": creds.apiKey,
+                  // Некоторые шлюзы принимают только Bearer; Vibecode не против.
+                  Authorization: `Bearer ${creds.apiKey}`,
+                }
+              : {
+                  "Content-Type": "application/json",
+                  Authorization: `Bearer ${creds.apiKey}`,
+                },
+            body: JSON.stringify(
+              isAnthropic
+                ? {
+                    model: apiId,
+                    max_tokens: maxTokens,
+                    temperature,
+                    ...(systemText ? { system: systemText } : {}),
+                    messages: anthropicMessages,
+                  }
+                : {
+                    model: apiId,
+                    messages: payloadMessages,
+                    // Клампы: клиент не может заказать «дороже, чем рассчитано».
+                    temperature,
+                    max_tokens: maxTokens,
+                    stream: false,
+                  },
+            ),
+            signal: AbortSignal.timeout(CHAT_TIMEOUT_MS),
           },
-          body: JSON.stringify({
-            model: apiId,
-            messages: payloadMessages,
-            // Клампы: клиент не может заказать «дороже, чем рассчитано».
-            temperature: Math.min(2, Math.max(0, typeof body.temperature === "number" ? body.temperature : 0.9)),
-            max_tokens: maxTokens,
-            stream: false,
-          }),
-        });
+        );
 
         if (!upstream.ok) {
           const text = await upstream.text().catch(() => "");
@@ -1507,7 +1566,16 @@ Deno.serve(async (req: Request) => {
         }
 
         const data = await upstream.json();
-        const content: string | undefined = data?.choices?.[0]?.message?.content;
+        const content: string | undefined = isAnthropic
+          ? (Array.isArray(data?.content) ? data.content : [])
+              .filter(
+                (b: Record<string, unknown>) =>
+                  b?.type === "text" && typeof b.text === "string",
+              )
+              .map((b: Record<string, unknown>) => b.text as string)
+              .join("")
+              .trim() || undefined
+          : data?.choices?.[0]?.message?.content;
         if (!content) {
           const wallet = await refundChatMessage(admin, req, charge.chargeId);
           await logAiRequest(admin, {
@@ -1543,7 +1611,18 @@ Deno.serve(async (req: Request) => {
           );
         }
 
-        const usage = tokenUsage(data);
+        const usage = isAnthropic
+          ? {
+              prompt:
+                typeof data?.usage?.input_tokens === "number"
+                  ? data.usage.input_tokens
+                  : null,
+              completion:
+                typeof data?.usage?.output_tokens === "number"
+                  ? data.usage.output_tokens
+                  : null,
+            }
+          : tokenUsage(data);
         const actualKopecks =
           chatKopecks(
             logProvider,
@@ -1598,7 +1677,9 @@ Deno.serve(async (req: Request) => {
         });
       } catch (e) {
         // Сбой сети/JSON после резерва — возвращаем его по квитанции.
-        await refundChatMessage(admin, req, charge.chargeId);
+        const wallet = await refundChatMessage(admin, req, charge.chargeId);
+        const timedOut =
+          e instanceof Error && (e.name === "TimeoutError" || e.name === "AbortError");
         await logAiRequest(admin, {
           device_key: logDevice,
           ip: logIp,
@@ -1610,7 +1691,7 @@ Deno.serve(async (req: Request) => {
           cost_usd: null,
           charged_y: 0,
           charge_path: chatChargePath(charge, isAdmin),
-          status: "exception",
+          status: timedOut ? "provider_timeout" : "exception",
           latency_ms: Date.now() - startedAt,
           wallet_spend_id: charge.chargeId > 0 ? charge.chargeId : null,
           meta: {
@@ -1622,6 +1703,18 @@ Deno.serve(async (req: Request) => {
             error: e instanceof Error ? e.name : "unknown",
           },
         });
+        if (timedOut) {
+          return jsonResponse(
+            {
+              error:
+                "Модель не ответила за 45 секунд. Квота вернулась — попробуй ещё раз или выбери другую модель.",
+              code: "provider",
+              refunded: charge.chargeId > 0,
+              wallet,
+            },
+            504,
+          );
+        }
         throw e;
       }
     }

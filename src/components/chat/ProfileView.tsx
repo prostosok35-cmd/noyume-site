@@ -23,7 +23,7 @@ export function ProfileView({
   const isLocked = character.category === 'adult' && !adult;
 
   return (
-    <div className="relative z-10 px-4 sm:px-6 lg:px-8 pt-24 pb-16 min-h-screen">
+    <div className="relative z-10 h-full overflow-y-auto overscroll-contain bg-graphite-950 px-4 pb-10 pt-24 sm:px-6 lg:px-8">
       <div className="max-w-2xl mx-auto">
         <button
           onClick={onBack}

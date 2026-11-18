@@ -33,6 +33,9 @@ import Settings from '@/pages/Settings';
 function AppContent() {
   const { route, params } = useRouter();
   const [appearanceOpen, setAppearanceOpen] = useState(false);
+  // Чат — отдельное погружение: на весь экран, со своей прокруткой и без
+  // футера, чтобы под диалогом не выглядывал общий фон сайта.
+  const isChat = route === 'chat';
 
   useReveal();
 
@@ -81,11 +84,17 @@ function AppContent() {
       <ThemeChrome onOpenAppearance={() => setAppearanceOpen(true)} />
       <AgeGate />
       <Navbar onOpenAppearance={() => setAppearanceOpen(true)} />
-      <main className="relative z-10 min-h-screen">
+      <main
+        className={
+          isChat
+            ? 'relative z-10 h-[100dvh] overflow-hidden bg-graphite-950'
+            : 'relative z-10 min-h-screen'
+        }
+      >
         {/* Ошибка страницы не должна гасить весь сайт в чёрный экран. */}
         <ErrorBoundary key={route}>{renderPage()}</ErrorBoundary>
       </main>
-      <Footer />
+      {!isChat && <Footer />}
       <AppearancePanel
         open={appearanceOpen}
         onClose={() => setAppearanceOpen(false)}

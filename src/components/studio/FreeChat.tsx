@@ -159,8 +159,6 @@ export default function FreeChat() {
     (m) => m.id === modelId && isChatModelAvailable(m, plan, adult),
   );
   const perMessageKopecks = activeModel ? chatMessageKopecks(activeModel) : 5;
-  const messagesLeft = Math.max(0, Math.floor(chat.costLeft / perMessageKopecks));
-  const messagesTotal = Math.max(1, Math.floor(chat.costTotal / perMessageKopecks));
 
   const persist = (next: StoredChat['messages']) => {
     setMessages(next);
@@ -294,7 +292,7 @@ export default function FreeChat() {
         <span className="text-sm font-semibold text-white">{t.studioChat.title}</span>
         <span className="text-[11px] text-graphite-500">
           {chat.costLeft > 0 || chat.balance > 0
-            ? t.chat.freeLimitNote(messagesLeft, messagesTotal, chat.balance)
+            ? t.chat.freeLimitNote(chat.costLeft, chat.costTotal, chat.balance)
             : t.chat.quotaRenews}
         </span>
         <div className="ml-auto flex flex-wrap items-center gap-1.5">
@@ -487,7 +485,12 @@ export default function FreeChat() {
               className="btn-primary shrink-0 disabled:opacity-50 disabled:cursor-not-allowed"
               title={
                 chat.costLeft > 0 || chat.balance > 0
-                  ? `${t.chat.freeSend} · ${t.chat.messagesShort(messagesLeft)}`
+                  ? t.chat.freeRepliesLine(
+                      perMessageKopecks,
+                      chat.costLeft,
+                      chat.costTotal,
+                      chat.balance,
+                    )
                   : t.chat.quotaRenews
               }
             >

@@ -176,6 +176,10 @@ export async function chatCompletion(
   if (!url) throw new Error('AI ещё не подключён — нужен Supabase-проект.');
 
   let res: Response;
+  // Сервер сам отпускает провайдера через 45 секунд; здесь страховка на
+  // случай, если запрос завис в сети или функция не ответила вовсе.
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 75_000);
   try {
     res = await fetch(url, {
       method: 'POST',
@@ -189,12 +193,20 @@ export async function chatCompletion(
         characterId: opts.characterId,
         systemId: opts.systemId,
         summary: opts.summary,
-        maxTokens: opts.maxTokens ?? 600,
+        // 900 токенов — длинная ролевая реплика без обрыва на полуслове.
+        // Сервер всё равно клампит до 1200 и резервирует по этой цифре.
+        maxTokens: opts.maxTokens ?? 900,
         temperature: opts.temperature ?? 0.9,
       }),
+      signal: controller.signal,
     });
-  } catch {
+  } catch (e) {
+    if (e instanceof Error && e.name === 'AbortError') {
+      throw new Error('Модель не ответила за 75 секунд — попробуй ещё раз или выбери другую.');
+    }
     throw new Error('Прокси недоступен: сеть или CORS.');
+  } finally {
+    clearTimeout(timer);
   }
 
   const data = (await res.json().catch(() => null)) as {

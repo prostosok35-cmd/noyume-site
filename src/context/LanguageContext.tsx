@@ -13,6 +13,8 @@ const dict = {
     nav: { home: 'Home', animeart: 'AnimeArt', packs: 'Packs', projects: 'Projects', support: 'Support', generate: 'Studio', chat: 'Chat', subscription: 'Plans', game: 'Game' },
     yume: {
       balanceTitle: 'Y wallets',
+      chatBudgetTitle: (left: number, total: number) =>
+        `Chat budget: ${left} of ${total} kop. left today`,
       genBalanceTitle: 'Generation Y',
       chatBalanceTitle: 'Chat',
       panelTitle: 'Y wallets',
@@ -22,17 +24,17 @@ const dict = {
       packLine: () => '1 free 1K image (up to 1024 px) on any model you can use',
       packImageReady: 'The image of the day is ready — generate it in the studio',
       packImageUsed: 'The image of the day is used — it returns tomorrow',
-      packAuto: (chatY: number, messages: number) =>
-        `+${chatY} chat Y and about ${messages} cheap replies today`,
+      packAuto: (chatY: number, budgetKopecks: number) =>
+        `+${chatY} chat Y · chat budget ${budgetKopecks} kop. today`,
       claimNow: () => 'Claim the gift',
       claimDone: 'Claimed for today',
       claimSuccess: () => 'Gift received: an image and chat Y',
       chatTitle: 'Chat quota',
       chatWeek: (left: number, total: number) =>
-        `Chat budget: ~${left} of ${total} messages left today`,
+        `Chat budget: ${left} of ${total} kop. left today`,
       weekEnds: 'renews at 00:00',
       chatWeekHint: (used: number, total: number) =>
-        `Today's budget covers ~${total} messages; ${used} used. It does not carry over to tomorrow.`,
+        `Spent ${used} of ${total} kop. today. The rest does not carry over.`,
       chatEarned: (earned: number, cap: number) => `Earned generation Y: ${earned} of ${cap}`,
       chatEarnedOver: (earned: number, cap: number) =>
         `Earned generation Y: ${earned} — above the ${cap} cap, the package waits`,
@@ -41,8 +43,8 @@ const dict = {
         `The piggy bank is full: daily Y waits until you spend below ${cap}. Nothing burns — it stays yours.`,
       chatBoughtY: (n: number) => `Bought generation Y: ${n}`,
       chatBoughtYHint: 'Outside the cap and never expires.',
-      chatWallet: (n: number) => `Legacy chat Y: ${n}`,
-      chatWalletHint: 'Kept from earlier top-ups; spent after today’s quota and never expires.',
+      chatWallet: (n: number) => `Chat Y reserve: ${n}`,
+      chatWalletHint: 'Used after the daily budget; never expires.',
       chatPaid: (n: number) => `Legacy bought messages: ${n}`,
       chatPaidHint: 'Each legacy message covers one reply of any model; they never expire.',
       chatCapHint: (caps: string) => `Earned-Y cap by plan: ${caps} — a bigger cap with a bigger plan.`,
@@ -60,7 +62,7 @@ const dict = {
     },
     plans: {
       title: 'Pass',
-      sub: 'A pass is mainly for chat: it gives a bigger daily chat budget and unlocks model tiers. Generation Y is bought separately in packs and never expires.',
+      sub: 'The pass gives a bigger daily chat budget in kopecks and unlocks model tiers. Generation Y is bought separately and never expires.',
       price: (y: number, period: 'week' | 'month') =>
         `${y} Y / ${period === 'week' ? 'week' : 'month'}`,
       freePrice: 'free',
@@ -76,8 +78,8 @@ const dict = {
           name: 'Free',
           tagline: 'Everything basic, no card',
           perks: [
-            '~16 chat replies a day on GLM Flash',
-            '~5 on GLM Flash uncensored',
+            'Chat budget: 50 kop. a day',
+            'Replies charged by actual cost, from 2 kop.',
             '1 chat Y + a free image on claim',
             'Cheap models + piggy bank up to 15',
           ],
@@ -86,8 +88,8 @@ const dict = {
           name: 'Yume',
           tagline: 'More chat and mid-tier models',
           perks: [
-            '~116 chat replies a day on GLM Flash',
-            '~35 on GLM Flash uncensored',
+            'Chat budget: 350 kop. a day',
+            'Mid-tier models, charged by kopecks',
             '2 chat Y + a free image on claim',
             'Mid-tier models + piggy bank up to 25',
           ],
@@ -96,8 +98,8 @@ const dict = {
           name: 'Yume Pro',
           tagline: 'Pass to the expensive models',
           perks: [
-            '~333 chat replies a day on GLM Flash',
-            '~100 on GLM Flash uncensored',
+            'Chat budget: 1000 kop. a day',
+            'Flagships, video, 4K, charged by kopecks',
             '3 chat Y + a free image on claim',
             'Flagships, video, 4K + piggy bank up to 40',
           ],
@@ -106,7 +108,7 @@ const dict = {
     },
     subscriptions: {
       title: 'Subscriptions',
-      sub: 'One pass for chat: a daily reply budget, model tiers, and a daily gift of a free 1K image on your plan’s models plus chat Y. Generation Y is bought separately and never expires.',
+      sub: 'Chat runs on a daily budget in kopecks: Free 50, Yume 350, Pro 1000. Every reply costs its actual price; stronger models cost more. Generation Y is bought separately.',
       badge: 'The pass is for chat',
       current: 'Current plan',
       choose: 'Choose',
@@ -133,10 +135,12 @@ const dict = {
       },
       chatTitle: 'How the daily budget works',
       chatText:
-        'A plan does not hand out a fixed number of messages. It opens a daily budget: a cheap model spends it slowly, a flagship spends it fast. That is why GLM Flash gives many replies and Opus only a few from the same budget.',
-      messagesTitle: 'Replies per day, roughly',
+        'A plan does not hand out messages. It sets a daily budget in kopecks, and every reply deducts its actual cost: about 2 kop. on GLM Flash and tens of kopecks on a flagship.',
+      messagesTitle: 'Cost of a reply, kopecks',
       messagesSub:
-        'Roleplay with memory: about 4K input and 600 output. Real usage depends on scene length and memory; the leftover budget does not carry over.',
+        'Estimate for 2K input and 500 output tokens. The chat shows the exact kopecks charged after every reply.',
+      chatBudgetPerDay: (kopecks: number) => `${kopecks} kop. a day`,
+      budgetHint: 'Renews at 00:00; the remainder does not carry over.',
       model: 'Model',
       plan: 'Plan',
       conditionsTitle: 'The fine print, in plain words',
@@ -152,8 +156,8 @@ const dict = {
       faqTitle: 'Questions',
       faq: [
         {
-          q: 'Why does an expensive model give fewer messages?',
-          a: 'You pay for actual tokens, not for a model label. One Opus reply on a long context can cost as much as 20–30 GLM Flash replies.',
+          q: 'Why does an expensive model cost more kopecks?',
+          a: 'You pay for actual tokens, not for a model label. One Opus reply on a long context costs as much as 20–30 GLM Flash replies.',
         },
         {
           q: 'What happens when the budget runs out?',
@@ -173,7 +177,7 @@ const dict = {
         },
         {
           q: 'Yume or Pro?',
-          a: 'Yume gives mid-tier models and ~116 replies a day. Pro adds flagships, video and 4K, ~333 replies and a bigger daily gift.',
+          a: 'Yume gives a 350 kop. daily chat budget and mid-tier models. Pro raises it to 1000 kop. and adds flagships, video and 4K.',
         },
       ],
       yTitle: 'Two wallets, so nothing gets mixed up',
@@ -184,7 +188,7 @@ const dict = {
         },
         {
           title: 'Chat budget',
-          text: 'Not Y and not packs. Renews daily, depends on the plan and is spent by actual tokens.',
+          text: 'A daily limit in kopecks. Renews daily, depends on the plan and is spent by actual tokens.',
         },
         {
           title: 'The pass',
@@ -193,7 +197,7 @@ const dict = {
       ],
       chatYTitle: 'Chat Y, separately from the pass',
       chatYText:
-        'A pack is bought with generation Y and never expires. One chat Y covers one reply after the daily budget runs out, up to 200 kopecks of provider cost.',
+        'A pack is bought with generation Y and never expires. Chat Y is spent after the daily budget runs out.',
       chatYBalance: (n: number) => `Chat Y now: ${n}`,
       chatYPopular: 'Best value',
       chatYBuy: 'Buy',
@@ -203,17 +207,17 @@ const dict = {
       chatYBought: (n: number) => `+${n} chat Y added`,
       chatYFailed: 'Could not buy the pack',
       ctaTitle: 'Start with Free',
-      ctaText: 'Free already gives ~16 replies a day and a free image on claim. Yume opens mid-tier models; Pro opens flagships.',
+      ctaText: 'Free already gives 50 kop. of chat a day and a free image on claim. Yume opens mid-tier models; Pro opens flagships.',
       ctaChat: 'Open chat',
       ctaPacks: 'Y packs',
-      estimateNote: 'These numbers are an estimate, not a promise. A flagship reply with a long scene costs more.',
+      estimateNote: 'Estimates, not a promise: the exact kopecks are charged by tokens after each reply.',
       adminOnly: 'Only an admin can switch the plan until checkout is connected.',
       activated: 'Plan updated',
       activationFailed: 'Could not change the plan',
     },
     chat: {
       title: 'Character chat',
-      sub: 'Chat has its own daily budget: Free gives ~16 cheap replies, Yume ~116, Pro ~333; stronger models buy fewer replies from the same budget. The remainder renews tomorrow, never piles up, and generation Y is untouched.',
+      sub: 'Chat has a daily budget in kopecks: Free 50, Yume 350, Pro 1000. Every reply is charged its actual cost — 2 kop. on GLM Flash, tens of kopecks on flagships.',
       startChat: 'Start a chat',
       openChat: 'Continue chat',
       filterAll: 'All',
@@ -257,11 +261,13 @@ const dict = {
       chatWalletLine: (n: number) => `+${n} bought chat Y`,
       streakLine: (n: number) => `Daily gift · day ${n} streak`,
       freeLimitNote: (left: number, total: number, bought: number) =>
-        `Chat budget: ~${left} of ${total} messages today` +
-        (bought > 0 ? ` · legacy: ${bought} Y` : ''),
-      messagesShort: (n: number) => `${n} msg`,
-      messagesUnit: 'msg',
-      kopecksShort: (n: number) => `−${n} kop.`,
+        `Chat: ${left} of ${total} kop. left today` +
+        (bought > 0 ? ` · +${bought} chat Y in reserve` : ''),
+      freeRepliesLine: (cost: number, left: number, total: number, balance: number) =>
+        `≈${cost} kop. per reply · ${left} of ${total} kop. left today` +
+        (balance > 0 ? ` · +${balance} chat Y` : ''),
+      kopecksShort: (n: number) => `${n} kop.`,
+      kopecksUnit: 'kop.',
       compacted: 'Older scenes are folded into memory',
       savedOnServer: 'Messages are saved on the server',
       placeholder: 'type a message…',
@@ -269,7 +275,7 @@ const dict = {
       notEnough: (n: number) => `Not enough tokens: ${n} Y short`,
       locked: '18+ — enable adult mode in Settings',
       costPerMessage: (n: number) => `Quota used up: ${n} legacy chat Y / reply`,
-      freeSend: 'From today’s free quota',
+      freeSend: 'Send',
       freeLeft: (left: number, total: number) => `Free chat quota: ${left} of ${total} Y today`,
       buyTitle: 'Today’s chat quota is used up',
       buySub: 'Chat Y is not sold separately: come back tomorrow or wait for the renewal. Legacy chat Y is spent only after the quota.',
@@ -282,7 +288,7 @@ const dict = {
       adultLocked: '18+ model — turn on adult mode in Settings',
       emptyState: 'Say something — messages are saved on the server.',
       unknownError: 'The request failed. Try again.',
-      systemHint: 'Only the models allowed by the site owner are available. The system persona lives on the server.',
+      systemHint: 'Charged by actual tokens after the reply',
     },
     studioChat: {
       title: 'Free chat with models',
@@ -302,17 +308,17 @@ const dict = {
       adultDisable: 'Disable 18+',
       tokens: 'Yume wallets',
       tokensSub:
-        'Chat runs on a daily budget: ~10 / ~70 / ~200 cheap messages per day, renewed automatically. The daily gift gives generation Y and a streak.',
+        'Chat runs on a daily budget in kopecks: 50 / 350 / 1000, renewed automatically. Every reply deducts its actual cost.',
       balance: 'Generation Y',
-      chatBalance: 'Chat Y',
+      chatBalance: 'Chat today',
       history: 'Spend history (this session)',
       emptyHistory: 'No spending in this session yet',
       topupSoon: 'Token top-up arrives after payment is connected',
       reward: 'Reward',
       rewardReady: 'Claim free image',
       rewardAmount: (chatY: number) => `1 free image + ${chatY} chat Y`,
-      rewardWeekly: (chatMessages: number, chatY: number) =>
-        `A free 1K image (up to 1024 px) on any model your plan can use + ${chatY} chat Y + budget for ~${chatMessages} cheap replies; renews daily`,
+      rewardWeekly: (budgetKopecks: number, chatY: number) =>
+        `A free 1K image (up to 1024 px) on any model your plan can use + ${chatY} chat Y + a ${budgetKopecks} kop. daily chat budget`,
       rewardWait: () => 'Come back tomorrow for the next gift',
       rewardClaimed: 'Gift received!',
       data: 'Data',
@@ -628,6 +634,8 @@ const dict = {
     nav: { home: 'Главная', animeart: 'AnimeArt', packs: 'Паки', projects: 'Проекты', support: 'Поддержка', generate: 'Студия', chat: 'Чат', subscription: 'Подписки', game: 'Игра' },
     yume: {
       balanceTitle: 'Балансы Y',
+      chatBudgetTitle: (left: number, total: number) =>
+        `Бюджет чата: осталось ${left} из ${total} коп. на сегодня`,
       genBalanceTitle: 'Y генерации',
       chatBalanceTitle: 'Чат',
       panelTitle: 'Кошельки Y',
@@ -637,17 +645,17 @@ const dict = {
       packLine: () => '1 бесплатная картинка 1K (до 1024 px) на любой доступной модели',
       packImageReady: 'Картинка дня готова — сгенерируй в студии',
       packImageUsed: 'Картинка дня использована — вернётся завтра',
-      packAuto: (chatY: number, messages: number) =>
-        `+${chatY} Y чата и ≈${messages} дешёвых реплик на сегодня`,
+      packAuto: (chatY: number, budgetKopecks: number) =>
+        `+${chatY} Y чата · бюджет чата ${budgetKopecks} коп. на сегодня`,
       claimNow: () => 'Забрать подарок',
       claimDone: 'На сегодня забрано',
       claimSuccess: () => 'Подарок получен: картинка и Y чата',
       chatTitle: 'Квота чата',
       chatWeek: (left: number, total: number) =>
-        `Бюджет чата: ≈${left} из ${total} сообщений на сегодня`,
+        `Бюджет чата: ${left} из ${total} коп. на сегодня`,
       weekEnds: 'обновится в 00:00',
       chatWeekHint: (used: number, total: number) =>
-        `Бюджета на сегодня хватает примерно на ${total} сообщений; потрачено ${used}. Остаток не переносится.`,
+        `Потрачено ${used} из ${total} коп. Остаток не переносится.`,
       chatEarned: (earned: number, cap: number) => `Заработано Y генерации: ${earned} из ${cap}`,
       chatEarnedOver: (earned: number, cap: number) =>
         `Заработано Y генерации: ${earned} — выше потолка ${cap}, пакет ждёт`,
@@ -656,8 +664,8 @@ const dict = {
         `Копилка полна: дневные Y ждут, пока не потратишь ниже ${cap}. Ничего не сгорает — это твоё.`,
       chatBoughtY: (n: number) => `Купленные Y генерации: ${n}`,
       chatBoughtYHint: 'В потолок не входят и не сгорают.',
-      chatWallet: (n: number) => `Остаток старого Y чата: ${n}`,
-      chatWalletHint: 'Остался от прежних пополнений; тратится после суточной квоты и не сгорает.',
+      chatWallet: (n: number) => `Запас Y чата: ${n}`,
+      chatWalletHint: 'Тратится после дневного бюджета и не сгорает.',
       chatPaid: (n: number) => `Старые купленные сообщения: ${n}`,
       chatPaidHint: 'Одна единица закрывает одну реплику любой модели; они не сгорают.',
       chatCapHint: (caps: string) => `Потолок заработанных Y: ${caps} — чем выше тариф, тем больше копится.`,
@@ -675,7 +683,7 @@ const dict = {
     },
     plans: {
       title: 'Пропуск',
-      sub: 'Подписка — в первую очередь для чата: больше дневной бюджет чата и доступ к классу моделей. Y генерации покупается отдельно паками и не сгорает.',
+      sub: 'Подписка даёт больший дневной бюджет чата в копейках и открывает сильные модели. Y генерации покупается отдельно и не сгорает.',
       price: (y: number, period: 'week' | 'month') =>
         `${y} Y / ${period === 'week' ? 'нед' : 'мес'}`,
       freePrice: 'бесплатно',
@@ -691,8 +699,8 @@ const dict = {
           name: 'Free',
           tagline: 'Всё базовое, без карты',
           perks: [
-            '≈16 реплик в день на GLM Flash',
-            '≈5 на GLM Flash без цензуры',
+            'Бюджет чата: 50 коп. в день',
+            'Списание по фактической цене — от 2 коп.',
             '1 Y чата + картинка по кнопке',
             'Дешёвые модели + копилка до 15',
           ],
@@ -701,8 +709,8 @@ const dict = {
           name: 'Yume',
           tagline: 'Больше чата и средние модели',
           perks: [
-            '≈116 реплик в день на GLM Flash',
-            '≈35 на GLM Flash без цензуры',
+            'Бюджет чата: 350 коп. в день',
+            'Средние модели, списание в копейках',
             '2 Y чата + картинка по кнопке',
             'Средние модели + копилка до 25',
           ],
@@ -711,8 +719,8 @@ const dict = {
           name: 'Yume Pro',
           tagline: 'Пропуск к дорогим моделям',
           perks: [
-            '≈333 реплики в день на GLM Flash',
-            '≈100 на GLM Flash без цензуры',
+            'Бюджет чата: 1000 коп. в день',
+            'Флагманы, видео, 4K — списание в копейках',
             '3 Y чата + картинка по кнопке',
             'Флагманы, видео, 4K + копилка до 40',
           ],
@@ -721,7 +729,7 @@ const dict = {
     },
     subscriptions: {
       title: 'Подписки',
-      sub: 'Один пропуск на чат: дневной бюджет реплик, классы моделей и ежедневный подарок — бесплатная картинка 1K на моделях твоего тарифа и Y чата. Y генерации покупается отдельно и не сгорает.',
+      sub: 'У чата дневной бюджет в копейках: Free 50, Yume 350, Pro 1000. Каждая реплика списывает свою фактическую цену; сильные модели дороже. Y генерации покупается отдельно.',
       badge: 'Подписка — это чат',
       current: 'Текущий тариф',
       choose: 'Выбрать',
@@ -747,9 +755,11 @@ const dict = {
         pro: { name: 'Yume Pro', tagline: 'Флагманы и видео' },
       },
       chatTitle: 'Как работает дневной бюджет',
-      chatText: 'Подписка не выдаёт фиксированное число сообщений. Она открывает дневной бюджет: дешёвая модель расходует его понемногу, флагман — быстро. Поэтому на GLM Flash реплик много, на Opus — мало, но бюджет один.',
-      messagesTitle: 'Ориентир по репликам в день',
-      messagesSub: 'Роллплей с памятью: около 4K входа и 600 выхода. Фактический расход зависит от длины сцены и памяти; остаток бюджета не переносится.',
+      chatText: 'Подписка не выдаёт сообщения. Она задаёт дневной бюджет в копейках, и каждая реплика списывает свою фактическую цену: около 2 коп. на GLM Flash и десятки копеек на флагмане.',
+      messagesTitle: 'Цена реплики, копейки',
+      messagesSub: 'Ориентир для 2K входа и 500 выхода. Точное списание в копейках видно в чате после каждой реплики.',
+      chatBudgetPerDay: (kopecks: number) => `${kopecks} коп. в день`,
+      budgetHint: 'Обновляется в 00:00; остаток не переносится.',
       model: 'Модель',
       plan: 'Тариф',
       conditionsTitle: 'Условия простыми словами',
@@ -765,7 +775,7 @@ const dict = {
       faqTitle: 'Вопросы',
       faq: [
         {
-          q: 'Почему на дорогой модели меньше сообщений?',
+          q: 'Почему дорогая модель списывает больше копеек?',
           a: 'Списывается фактическая стоимость токенов, а не ярлык. Один ответ Opus на длинном контексте может стоить как 20–30 ответов GLM Flash.',
         },
         {
@@ -786,7 +796,7 @@ const dict = {
         },
         {
           q: 'Чем Yume отличается от Pro?',
-          a: 'Yume — средние модели и около 116 реплик в день. Pro — флагманы, видео и 4K, около 333 реплик и больше подарок.',
+          a: 'Yume — 350 коп. бюджета чата в день и средние модели. Pro — 1000 коп. и флагманы, видео, 4K.',
         },
       ],
       yTitle: 'Два кошелька, чтобы не путаться',
@@ -797,7 +807,7 @@ const dict = {
         },
         {
           title: 'Бюджет чата',
-          text: 'Не Y и не паки. Обновляется каждый день, зависит от тарифа и тратится по фактическим токенам.',
+          text: 'Дневной лимит в копейках. Обновляется каждый день, зависит от тарифа и тратится по фактическим токенам.',
         },
         {
           title: 'Подписка',
@@ -806,7 +816,7 @@ const dict = {
       ],
       chatYTitle: 'Y чата — отдельно от подписки',
       chatYText:
-        'Пак покупается за Y генерации и не сгорает. Один Y чата закрывает одну реплику после дневного бюджета — до 200 копеек себестоимости.',
+        'Пак покупается за Y генерации и не сгорает. Y чата тратится после дневного бюджета.',
       chatYBalance: (n: number) => `Сейчас Y чата: ${n}`,
       chatYPopular: 'Выгодно',
       chatYBuy: 'Купить',
@@ -816,17 +826,17 @@ const dict = {
       chatYBought: (n: number) => `+${n} Y чата начислено`,
       chatYFailed: 'Не удалось купить пак',
       ctaTitle: 'Начни с бесплатного',
-      ctaText: 'Free уже даёт около 16 реплик в день и бесплатную картинку по кнопке. Yume открывает средние модели, Pro — флагманы.',
+      ctaText: 'Free уже даёт 50 копеек чата в день и бесплатную картинку по кнопке. Yume открывает средние модели, Pro — флагманы.',
       ctaChat: 'Открыть чат',
       ctaPacks: 'Паки Y',
-      estimateNote: 'Числа — ориентир, не гарантия. Реплика на флагмане с длинной сценой стоит дороже.',
+      estimateNote: 'Числа — ориентир, не гарантия. Точные копейки списываются по токенам после реплики.',
       adminOnly: 'Сменить тариф может только администратор, пока не подключена оплата.',
       activated: 'Тариф обновлён',
       activationFailed: 'Не удалось сменить тариф',
     },
     chat: {
       title: 'Чат персонажей',
-      sub: 'У чата свой дневной бюджет: Free — ≈16 дешёвых реплик, Yume — ≈116, Pro — ≈333; на сильных моделях тот же бюджет даёт меньше реплик. Остаток обновляется завтра, не копится, Y генерации не трогается.',
+      sub: 'У чата дневной бюджет в копейках: Free 50, Yume 350, Pro 1000. Каждая реплика списывает фактическую цену — 2 коп. на GLM Flash, десятки копеек на флагманах.',
       startChat: 'Начать диалог',
       openChat: 'Продолжить диалог',
       filterAll: 'Все',
@@ -870,11 +880,13 @@ const dict = {
       chatWalletLine: (n: number) => `+${n} Y чата куплено`,
       streakLine: (n: number) => `Ежедневный подарок · стрик: день ${n}`,
       freeLimitNote: (left: number, total: number, bought: number) =>
-        `Бюджет чата: ≈${left} из ${total} сообщений на сегодня` +
-        (bought > 0 ? ` · старый запас: ${bought} Y` : ''),
-      messagesShort: (n: number) => `${n} сообщ.`,
-      messagesUnit: 'сообщ.',
-      kopecksShort: (n: number) => `−${n} коп.`,
+        `Чат: осталось ${left} из ${total} коп. на сегодня` +
+        (bought > 0 ? ` · +${bought} Y чата в запасе` : ''),
+      freeRepliesLine: (cost: number, left: number, total: number, balance: number) =>
+        `≈${cost} коп. за реплику · осталось ${left} из ${total} коп.` +
+        (balance > 0 ? ` · +${balance} Y чата` : ''),
+      kopecksShort: (n: number) => `${n} коп.`,
+      kopecksUnit: 'коп.',
       compacted: 'Старые сцены свёрнуты в память',
       savedOnServer: 'Сообщения сохраняются на сервере',
       placeholder: 'напиши сообщение…',
@@ -883,7 +895,7 @@ const dict = {
       locked: '18+ — включи взрослый режим в Настройках',
       costPerMessage: (n: number) => `Квота кончилась: ${n} Y из старого запаса / реплика`,
       quotaRenews: 'Бесплатная квота обновится завтра в 00:00.',
-      freeSend: 'Из бесплатной квоты на сегодня',
+      freeSend: 'Отправить',
       freeLeft: (left: number, total: number) => `Бесплатная квота чата: ${left} из ${total} Y на сегодня`,
       buyTitle: 'Квота чата на сегодня закончилась',
       buySub: 'Y чата отдельно не продаётся: возвращайся завтра или дождись обновления. Старый запас Y чата тратится только после квоты.',
@@ -895,7 +907,7 @@ const dict = {
       adultLocked: 'Модель 18+ — включи взрослый режим в настройках',
       emptyState: 'Напиши первое сообщение — сообщения сохраняются на сервере.',
       unknownError: 'Запрос не удался. Попробуй ещё раз.',
-      systemHint: 'Доступны только модели, разрешённые владельцем сайта. Персона и промпт — на сервере.',
+      systemHint: 'Списание — по фактическим токенам после ответа',
     },
     studioChat: {
       title: 'Свободный чат с моделями',
@@ -915,17 +927,17 @@ const dict = {
       adultDisable: 'Выключить 18+',
       tokens: 'Кошельки Yume',
       tokensSub:
-        'Чат работает на дневном бюджете: ≈10 / ≈70 / ≈200 дешёвых сообщений в день, обновляется автоматически. Ежедневный подарок даёт Y генерации и стрик.',
+        'Чат работает на дневном бюджете в копейках: 50 / 350 / 1000, обновляется автоматически. Каждая реплика списывает свою цену.',
       balance: 'Y генерации',
-      chatBalance: 'Y чата',
+      chatBalance: 'Чат на сегодня',
       history: 'История трат (сессия)',
       emptyHistory: 'В этой сессии трат пока нет',
       topupSoon: 'Пополнение появится после подключения оплаты',
       reward: 'Награда',
       rewardReady: 'Забрать картинку',
       rewardAmount: (chatY: number) => `1 бесплатная картинка + ${chatY} Y чата`,
-      rewardWeekly: (chatMessages: number, chatY: number) =>
-        `Бесплатная картинка 1K (до 1024 px) на любой доступной модели + ${chatY} Y чата + бюджет примерно на ${chatMessages} дешёвых реплик, обновляется каждый день`,
+      rewardWeekly: (budgetKopecks: number, chatY: number) =>
+        `Бесплатная картинка 1K (до 1024 px) на любой доступной модели + ${chatY} Y чата + дневной бюджет чата ${budgetKopecks} коп.`,
       rewardWait: () => 'Заходи завтра за следующим подарком',
       rewardClaimed: 'Подарок получен!',
       data: 'Данные',

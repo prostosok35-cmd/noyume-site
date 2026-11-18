@@ -42,10 +42,7 @@ export interface ConversationViewProps {
   modelId: string;
   /** Тариф и остаток бюджета чата — для подписи цены. */
   plan: PlanId;
-  /** Остаток и весь дневной бюджет в сообщениях (для текста). */
-  chatFreeLeft: number;
-  chatFreeTotal: number;
-  /** Остаток и весь дневной бюджет в копейках (для меню моделей). */
+  /** Остаток и весь дневной бюджет в копейках. */
   chatBudgetLeft: number;
   chatBudgetTotal: number;
   /** Купленный Y чата — отдельно от бесплатного дневного бюджета. */
@@ -190,8 +187,8 @@ export function ConversationView(p: ConversationViewProps) {
   }, [p.clearing, p.onClearCancel]);
 
   return (
-    <div className="relative z-10 px-2 pb-3 pt-20 sm:px-4 sm:pb-4 lg:px-6">
-      <div className="mx-auto h-[calc(100dvh-6rem)] min-h-[480px] max-w-6xl">
+    <div className="relative z-10 flex h-full flex-col overflow-hidden bg-graphite-950 px-2 pb-2 pt-16 sm:px-4 lg:px-6">
+      <div className="mx-auto h-full min-h-0 w-full max-w-6xl">
         <div className="grid h-full min-h-0 overflow-hidden rounded-2xl border border-white/10 bg-graphite-950/80 shadow-2xl shadow-black/30 sm:rounded-3xl lg:grid-cols-[300px_minmax(0,1fr)]">
           {/* Сайдбар: список чатов и ежедневная награда */}
           <aside className="hidden min-h-0 flex-col border-r border-white/10 bg-graphite-900/70 lg:flex">
@@ -294,7 +291,7 @@ export function ConversationView(p: ConversationViewProps) {
 
             <div className="shrink-0 border-t border-white/5 px-4 py-3">
               <p className="text-[10px] text-graphite-400">
-                {t.chat.freeLimitNote(p.chatFreeLeft, p.chatFreeTotal, p.chatBalance)}
+                {t.chat.freeLimitNote(p.chatBudgetLeft, p.chatBudgetTotal, p.chatBalance)}
               </p>
               <p className="mt-1 text-[10px] text-graphite-600">{t.chat.savedOnServer}</p>
             </div>
@@ -370,7 +367,7 @@ export function ConversationView(p: ConversationViewProps) {
                 />
               </div>
               <span className="ml-auto hidden text-[10px] text-graphite-500 sm:inline">
-                {t.chat.freeLimitNote(p.chatFreeLeft, p.chatFreeTotal, p.chatBalance)}
+                {t.chat.freeLimitNote(p.chatBudgetLeft, p.chatBudgetTotal, p.chatBalance)}
               </span>
             </div>
 
@@ -555,8 +552,13 @@ export function ConversationView(p: ConversationViewProps) {
                   disabled={p.thinking || !p.configured}
                   className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-yume-500 text-white shadow-lg shadow-yume-500/20 transition-all hover:bg-yume-400 active:scale-95 disabled:cursor-not-allowed disabled:opacity-40"
                   title={
-                    p.chatFreeLeft > 0 || p.chatBalance > 0
-                      ? `${t.chat.freeSend} · ${t.chat.messagesShort(p.chatFreeLeft)}`
+                    p.chatBudgetLeft > 0 || p.chatBalance > 0
+                      ? t.chat.freeRepliesLine(
+                          chatCost,
+                          p.chatBudgetLeft,
+                          p.chatBudgetTotal,
+                          p.chatBalance,
+                        )
                       : t.chat.quotaRenews
                   }
                   aria-label={t.chat.freeSend}
@@ -567,11 +569,14 @@ export function ConversationView(p: ConversationViewProps) {
               <div className="mt-1 flex items-center justify-between gap-3 px-1 text-[10px] text-graphite-600">
                 <span className="truncate">{t.chat.systemHint}</span>
                 <span className="shrink-0 font-medium text-graphite-500">
-                  {p.chatFreeLeft > 0
-                    ? `${t.chat.freeSend} · ${p.chatFreeLeft}/${p.chatFreeTotal}`
-                    : p.chatBalance > 0
-                      ? `${t.chat.chatWalletLine(p.chatBalance)} · ${t.chat.kopecksShort(chatCost)}`
-                      : t.chat.quotaRenews}
+                  {p.chatBudgetLeft > 0 || p.chatBalance > 0
+                    ? t.chat.freeRepliesLine(
+                        chatCost,
+                        p.chatBudgetLeft,
+                        p.chatBudgetTotal,
+                        p.chatBalance,
+                      )
+                    : t.chat.quotaRenews}
                 </span>
               </div>
             </div>

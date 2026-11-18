@@ -34,7 +34,6 @@ export default function Navbar({ onOpenAppearance }: NavbarProps) {
     { route: 'animeart', label: t.nav.animeart },
     { route: 'generate', label: t.nav.generate },
     { route: 'chat', label: t.nav.chat },
-    { route: 'subscription', label: t.nav.subscription },
     { route: 'game', label: t.nav.game },
     { route: 'packs', label: t.nav.packs },
     { route: 'projects', label: t.nav.projects },
@@ -58,7 +57,7 @@ export default function Navbar({ onOpenAppearance }: NavbarProps) {
     <>
       <header
         className={`fixed top-0 left-0 right-0 z-40 transition-all duration-300 ${
-          scrolled
+          scrolled || route === 'chat'
             ? 'bg-graphite-950/80 backdrop-blur-md border-b border-white/5'
             : 'bg-transparent'
         }`}
