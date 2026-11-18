@@ -41,6 +41,10 @@ interface ChatRow {
   draft: string | null;
   message_count: number;
   updated_at: string;
+  /** Сжатая память старой части диалога. */
+  summary?: string | null;
+  /** id последней реплики, вошедшей в summary. */
+  summary_up_to?: string | null;
 }
 
 /** Свои заголовки + время последнего сообщения по всем серверным чатам. */
@@ -67,7 +71,7 @@ export async function getServerConversation(
   if (!isServerStoreReady()) return null;
   const { data, error } = await supabase
     .from('user_chats')
-    .select('conv_key, title, last_message, messages, model_id, draft, message_count, updated_at')
+    .select('conv_key, title, last_message, messages, model_id, draft, message_count, updated_at, summary, summary_up_to')
     .eq('device_key', getDeviceKey())
     .eq('conv_key', convKey)
     .maybeSingle();
@@ -90,24 +94,30 @@ async function upsertConversation(
     messages: ChatRow['messages'];
     modelId?: string;
     draft?: string;
+    /** Сжатая память; undefined — не трогать сохранённую на сервере. */
+    summary?: string;
+    summaryUpTo?: string;
   },
 ): Promise<boolean> {
   if (!isServerStoreReady()) return false;
   const lastUser = [...payload.messages].reverse().find((m) => m.role === 'user');
-  const { error } = await supabase.from('user_chats').upsert(
-    {
-      device_key: getDeviceKey(),
-      conv_key: convKey,
-      title: payload.title ?? '',
-      last_message: lastUser?.content.slice(0, 200) ?? '',
-      messages: payload.messages,
-      model_id: payload.modelId ?? '',
-      draft: payload.draft ?? '',
-      message_count: payload.messages.length,
-      updated_at: new Date().toISOString(),
-    },
-    { onConflict: 'device_key,conv_key' },
-  );
+  const row: Record<string, unknown> = {
+    device_key: getDeviceKey(),
+    conv_key: convKey,
+    title: payload.title ?? '',
+    last_message: lastUser?.content.slice(0, 200) ?? '',
+    messages: payload.messages,
+    model_id: payload.modelId ?? '',
+    draft: payload.draft ?? '',
+    message_count: payload.messages.length,
+    updated_at: new Date().toISOString(),
+  };
+  // Сохранение черновика/переименование не должно стирать память пустотой.
+  if (payload.summary !== undefined) row.summary = payload.summary;
+  if (payload.summaryUpTo !== undefined) row.summary_up_to = payload.summaryUpTo;
+  const { error } = await supabase.from('user_chats').upsert(row, {
+    onConflict: 'device_key,conv_key',
+  });
   if (error) {
     console.warn('[chatStore] upsert error:', error.message);
     return false;

@@ -17,6 +17,8 @@
  * сразу показывают цену, которая не уходит в минус на длинной истории.
  */
 
+import { VIBECODE_COSTS } from './vibecodeCosts.ts';
+
 export type CostUnit =
   | 'image'
   | 'edit'
@@ -44,6 +46,9 @@ export interface ModelCost {
 
 /** Ключ — `provider:api_id` (как в ai_models). */
 export const MODEL_COSTS: Record<string, ModelCost> = {
+  // ── Vibecode: весь актуальный каталог (текст + картинки) ───────────────
+  ...VIBECODE_COSTS,
+
   // ── Ofox: чат ──────────────────────────────────────────────────────────
   // `usd` — 10K входа + 1.2K выхода по ставкам за 1M из /v1/models.
   // Ставки проверены живым GET https://api.ofox.ai/v1/models 14.11.2026.

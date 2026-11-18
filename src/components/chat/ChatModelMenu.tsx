@@ -1,24 +1,33 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronDown, Check, AlertTriangle, Lock } from 'lucide-react';
-import { priceForModel, studioModelLabel, type StudioModel } from '@/services/aiModels';
-import { PLANS, isModelAllowed, type ModelTier, type PlanId } from '@/constants/economy';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
+import { ChevronDown, Check, AlertTriangle, Lock, Search, X } from 'lucide-react';
+import {
+  baseChatMessages,
+  chatMessageKopecks,
+  chatMessagesForBudget,
+  providerRank,
+  studioModelLabel,
+  type StudioModel,
+} from '@/services/aiModels';
+import { dailyChatKopecks, isModelAllowed, type ModelTier, type PlanId } from '@/constants/economy';
 import { modelNote } from '@/constants/modelNotes';
 import { useLang } from '@/context/LanguageContext';
 
 /**
- * Выпадающий выбор модели чата. Два уровня: сначала провайдер (Ofox/Problembo),
- * затем компания внутри него (OpenAI, Anthropic, Google, xAI, Qwen…). Так
- * список из десятка моделей не превращается в простыню: выбрал производителя —
- * видишь только его модели.
+ * Выбор модели чата — поповер в стиле ChatGPT/Claude: поиск, фильтры
+ * «провайдер → компания → цензура» и список, который не обрезается
+ * родительским `overflow-hidden`.
  *
- * Модели выше тарифа не прячем: они видны с замком и названием подписки,
- * чтобы было понятно, что откроется после оплаты. Grok остаётся на Free,
- * дорогие не-Grok модели закрыты тарифом Yume.
+ * Панель рендерится порталом в body и позиционируется по кнопке: на десктопе
+ * открывается вниз (а если места мало — вверх), на телефоне — bottom-sheet.
+ * Все цвета — токены темы (graphite/yume), поэтому XP и Y2K не выпадают из
+ * палитры и не «светят» чёрным прямоугольником.
  */
 
 const PROVIDER_NAMES: Record<string, string> = {
-  ofox: 'Ofox',
+  vibecode: 'Vibecode',
   problembo: 'Problembo',
+  ofox: 'Ofox',
 };
 
 interface VendorMeta {
@@ -48,25 +57,35 @@ const VENDOR_META: Record<string, VendorMeta> = {
     short: 'Grok',
     tone: 'border-slate-300/30 bg-slate-300/10 text-slate-100',
   },
-  qwen: {
-    label: 'Alibaba Qwen',
-    short: 'Qwen',
-    tone: 'border-violet-400/30 bg-violet-500/15 text-violet-200',
-  },
   deepseek: {
     label: 'DeepSeek',
     short: 'DS',
     tone: 'border-blue-400/30 bg-blue-500/15 text-blue-200',
   },
-  minimax: {
-    label: 'MiniMax',
-    short: 'MM',
-    tone: 'border-rose-400/30 bg-rose-500/15 text-rose-200',
+  kimi: {
+    label: 'Kimi',
+    short: 'Kimi',
+    tone: 'border-cyan-400/30 bg-cyan-500/15 text-cyan-200',
   },
   'z-ai': {
     label: 'Zhipu AI',
     short: 'GLM',
     tone: 'border-teal-400/30 bg-teal-500/15 text-teal-200',
+  },
+  jev: {
+    label: 'Jev',
+    short: 'Jev',
+    tone: 'border-fuchsia-400/30 bg-fuchsia-500/15 text-fuchsia-200',
+  },
+  qwen: {
+    label: 'Alibaba Qwen',
+    short: 'Qwen',
+    tone: 'border-violet-400/30 bg-violet-500/15 text-violet-200',
+  },
+  minimax: {
+    label: 'MiniMax',
+    short: 'MM',
+    tone: 'border-rose-400/30 bg-rose-500/15 text-rose-200',
   },
   volcengine: {
     label: 'ByteDance',
@@ -86,19 +105,73 @@ const FALLBACK_VENDOR: VendorMeta = {
   tone: 'border-white/15 bg-white/5 text-graphite-200',
 };
 
+/** Теги каталога Vibecode несут компанию: gpt → OpenAI, claude → Anthropic… */
+const TAG_VENDOR: Record<string, string> = {
+  gpt: 'openai',
+  claude: 'anthropic',
+  gemini: 'google',
+  grok: 'x-ai',
+  deepseek: 'deepseek',
+  kimi: 'kimi',
+  glm: 'z-ai',
+  jev: 'jev',
+  qwen: 'qwen',
+  minimax: 'minimax',
+  'nano-banana': 'google',
+};
+
+/** Порядок компаний внутри провайдера — как в каталоге, не алфавитный. */
+const VENDOR_ORDER = [
+  'openai',
+  'anthropic',
+  'google',
+  'x-ai',
+  'kimi',
+  'deepseek',
+  'z-ai',
+  'jev',
+  'qwen',
+  'minimax',
+  'volcengine',
+  'problembo',
+];
+
+function vendorRank(key: string): number {
+  const index = VENDOR_ORDER.indexOf(key);
+  return index === -1 ? VENDOR_ORDER.length : index;
+}
+
 function providerLabel(key: string): string {
   return PROVIDER_NAMES[key] ?? key.charAt(0).toUpperCase() + key.slice(1);
 }
 
-/** Компания из api_id (`openai/gpt-6.1-terra` → openai); без слэша — провайдер. */
+function vendorMeta(key: string): VendorMeta {
+  return VENDOR_META[key] ?? { ...FALLBACK_VENDOR, label: key, short: key.slice(0, 3).toUpperCase() };
+}
+
+/** Компания: сначала тег каталога, потом префикс api_id (`openai/…`). */
 function vendorKeyOf(model: StudioModel): string {
+  for (const tag of model.tags ?? []) {
+    const key = TAG_VENDOR[tag.toLowerCase()];
+    if (key) return key;
+  }
   const slash = model.api_id.indexOf('/');
   if (slash > 0) return model.api_id.slice(0, slash).toLowerCase();
   return (model.provider || 'other').toLowerCase();
 }
 
-function vendorMeta(key: string): VendorMeta {
-  return VENDOR_META[key] ?? { ...FALLBACK_VENDOR, label: key, short: key.slice(0, 3).toUpperCase() };
+function isUncensored(model: StudioModel): boolean {
+  return (model.tags ?? []).some((tag) => tag.toLowerCase() === 'uncensored');
+}
+
+type ContentFilter = 'all' | 'censored' | 'uncensored';
+
+interface Anchor {
+  top: number;
+  left: number;
+  width: number;
+  maxHeight: number;
+  mobile: boolean;
 }
 
 interface VendorGroup {
@@ -118,12 +191,65 @@ interface Props {
   onChange: (id: string) => void;
   plan: PlanId;
   disabled?: boolean;
-  /** Остаток недельного Y-бюджета чата — вместо цены в подвале. */
+  /** Остаток дневного бюджета в копейках себестоимости. */
   freeLeft?: number;
-  /** Весь недельный Y-бюджет тарифа (для «X из Y»). */
+  /** Весь дневной бюджет в копейках. */
   freeTotal?: number;
+  /** Купленный Y чата: показывается рядом с бесплатным лимитом. */
+  chatBalance?: number;
   /** Сколько 18+ моделей скрыто без взрослого режима — чтобы не казалось, что их нет. */
   hiddenAdult?: number;
+}
+
+/** Группировка отфильтрованного списка: провайдер → компания. */
+function groupModels(list: StudioModel[]): ProviderGroup[] {
+  const out: ProviderGroup[] = [];
+  const providerIndex = new Map<string, ProviderGroup>();
+  for (const model of list) {
+    let provider = providerIndex.get(model.provider);
+    if (!provider) {
+      provider = { key: model.provider, vendors: [] };
+      providerIndex.set(model.provider, provider);
+      out.push(provider);
+    }
+    const key = vendorKeyOf(model);
+    let vendor = provider.vendors.find((v) => v.key === key);
+    if (!vendor) {
+      vendor = { key, meta: vendorMeta(key), list: [] };
+      provider.vendors.push(vendor);
+    }
+    vendor.list.push(model);
+  }
+  for (const provider of out) {
+    provider.vendors.sort(
+      (a, b) => vendorRank(a.key) - vendorRank(b.key) || a.meta.label.localeCompare(b.meta.label),
+    );
+  }
+  return out.sort((a, b) => providerRank(a.key) - providerRank(b.key));
+}
+
+function FilterChip({
+  active,
+  onClick,
+  children,
+}: {
+  active: boolean;
+  onClick: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={`shrink-0 rounded-full border px-2.5 py-1 text-[10px] font-medium whitespace-nowrap transition-colors ${
+        active
+          ? 'border-yume-400/40 bg-yume-500/20 text-yume-100'
+          : 'border-white/10 text-graphite-400 hover:border-white/25 hover:text-white'
+      }`}
+    >
+      {children}
+    </button>
+  );
 }
 
 export default function ChatModelMenu({
@@ -134,87 +260,160 @@ export default function ChatModelMenu({
   disabled,
   freeLeft,
   freeTotal,
+  chatBalance = 0,
   hiddenAdult = 0,
 }: Props) {
   const { t, lang } = useLang();
   const [open, setOpen] = useState(false);
-  /** Провайдер выбран явно: «Все» / Ofox / Problembo. */
+  /** Панель уже закрывается, но ещё доигрывает анимацию. */
+  const [exiting, setExiting] = useState(false);
+  const [anchor, setAnchor] = useState<Anchor | null>(null);
+  const [query, setQuery] = useState('');
   const [providerFilter, setProviderFilter] = useState<string>('all');
-  /** Компания внутри выбранного провайдера: «Все» / openai / anthropic… */
   const [vendorFilter, setVendorFilter] = useState<string>('all');
-  const rootRef = useRef<HTMLDivElement>(null);
+  const [contentFilter, setContentFilter] = useState<ContentFilter>('all');
 
+  const rootRef = useRef<HTMLDivElement>(null);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const exitTimer = useRef<number | null>(null);
+
+  const shown = open || exiting;
   const selected = models.find((m) => m.id === value);
 
-  // Закрытие по клику вне меню и по Esc — как у обычного выпадающего списка.
+  const measure = useCallback(() => {
+    const button = buttonRef.current;
+    if (!button) return;
+    const rect = button.getBoundingClientRect();
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    if (vw < 640) {
+      setAnchor({ top: 0, left: 0, width: 0, maxHeight: 0, mobile: true });
+      return;
+    }
+    // Шире, чем прежние 430 px: чипы компаний должны раскладываться в
+    // несколько строк, а не уезжать за правый край без возможности скролла.
+    const width = Math.min(540, vw - 24);
+    const left = Math.min(Math.max(12, rect.right - width), vw - width - 12);
+    const spaceBelow = vh - rect.bottom - 12;
+    const spaceAbove = rect.top - 12;
+    // Вниз — как в ChatGPT; вверх только если снизу совсем нет места.
+    const openAbove = spaceBelow < 300 && spaceAbove > spaceBelow;
+    const maxHeight = Math.max(260, Math.min(640, openAbove ? spaceAbove : spaceBelow));
+    const top = openAbove ? Math.max(12, rect.top - maxHeight - 8) : rect.bottom + 8;
+    setAnchor({ top, left, width, maxHeight, mobile: false });
+  }, []);
+
+  const closeMenu = useCallback(() => {
+    setOpen(false);
+    setExiting(true);
+    if (exitTimer.current !== null) window.clearTimeout(exitTimer.current);
+    exitTimer.current = window.setTimeout(() => {
+      setExiting(false);
+      exitTimer.current = null;
+    }, 170);
+  }, []);
+
+  const openMenu = () => {
+    if (disabled) return;
+    if (exitTimer.current !== null) {
+      window.clearTimeout(exitTimer.current);
+      exitTimer.current = null;
+    }
+    setExiting(false);
+    measure();
+    setOpen(true);
+  };
+
+  const choose = (id: string) => {
+    onChange(id);
+    closeMenu();
+    window.requestAnimationFrame(() => buttonRef.current?.focus());
+  };
+
+  // Позиция пересчитывается при ресайзе и скролле: панель не уезжает от кнопки.
   useEffect(() => {
     if (!open) return;
-    const onDoc = (e: MouseEvent) => {
-      if (rootRef.current && !rootRef.current.contains(e.target as Node)) setOpen(false);
+    measure();
+    const onScroll = () => measure();
+    window.addEventListener('resize', onScroll);
+    window.addEventListener('scroll', onScroll, true);
+    return () => {
+      window.removeEventListener('resize', onScroll);
+      window.removeEventListener('scroll', onScroll, true);
     };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(false);
+  }, [open, measure]);
+
+  // Клик вне панели и Esc. Кнопка живёт в rootRef, панель — в портале.
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target as Node;
+      if (panelRef.current?.contains(target)) return;
+      if (rootRef.current?.contains(target)) return;
+      closeMenu();
     };
-    document.addEventListener('mousedown', onDoc);
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.stopPropagation();
+        closeMenu();
+      }
+    };
+    document.addEventListener('pointerdown', onPointerDown);
     document.addEventListener('keydown', onKey);
     return () => {
-      document.removeEventListener('mousedown', onDoc);
+      document.removeEventListener('pointerdown', onPointerDown);
       document.removeEventListener('keydown', onKey);
     };
-  }, [open]);
+  }, [open, closeMenu]);
 
-  const providers = useMemo<ProviderGroup[]>(() => {
-    const order: string[] = [];
-    const map = new Map<string, StudioModel[]>();
-    for (const m of models) {
-      if (!map.has(m.provider)) {
-        map.set(m.provider, []);
-        order.push(m.provider);
-      }
-      map.get(m.provider)!.push(m);
-    }
+  // На телефоне под панелью не скроллим страницу.
+  useEffect(() => {
+    if (!open || !anchor?.mobile) return;
+    const previous = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = previous;
+    };
+  }, [open, anchor?.mobile]);
 
-    return order.map((key) => {
-      const list = map.get(key)!;
-      const vendorOrder: string[] = [];
-      const vendorMap = new Map<string, StudioModel[]>();
-      for (const m of list) {
-        const vk = vendorKeyOf(m);
-        if (!vendorMap.has(vk)) {
-          vendorMap.set(vk, []);
-          vendorOrder.push(vk);
-        }
-        vendorMap.get(vk)!.push(m);
-      }
-      return {
-        key,
-        vendors: vendorOrder.map((vk) => ({
-          key: vk,
-          meta: vendorMeta(vk),
-          list: vendorMap.get(vk)!,
-        })),
-      };
-    });
+  // Автофокус в поиск на десктопе: сразу можно печатать название модели.
+  useEffect(() => {
+    if (!open || anchor?.mobile) return;
+    const id = window.setTimeout(() => searchRef.current?.focus(), 40);
+    return () => window.clearTimeout(id);
+  }, [open, anchor?.mobile]);
+
+  useEffect(
+    () => () => {
+      if (exitTimer.current !== null) window.clearTimeout(exitTimer.current);
+    },
+    [],
+  );
+
+  /** Полный список провайдеров — чипы не исчезают, пока идёт поиск. */
+  const providers = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const model of models) counts.set(model.provider, (counts.get(model.provider) ?? 0) + 1);
+    return [...counts.entries()]
+      .map(([key, count]) => ({ key, count }))
+      .sort((a, b) => providerRank(a.key) - providerRank(b.key));
   }, [models]);
 
-  /** Компании в текущем срезе провайдера — для второго ряда иконок. */
   const vendorOptions = useMemo(() => {
-    const out: { key: string; meta: VendorMeta; count: number }[] = [];
-    const index = new Map<string, number>();
-    for (const p of providers) {
-      if (providerFilter !== 'all' && p.key !== providerFilter) continue;
-      for (const v of p.vendors) {
-        const at = index.get(v.key);
-        if (at === undefined) {
-          index.set(v.key, out.length);
-          out.push({ key: v.key, meta: v.meta, count: v.list.length });
-        } else {
-          out[at] = { ...out[at], count: out[at].count + v.list.length };
-        }
-      }
+    const counts = new Map<string, number>();
+    for (const model of models) {
+      if (providerFilter !== 'all' && model.provider !== providerFilter) continue;
+      const key = vendorKeyOf(model);
+      counts.set(key, (counts.get(key) ?? 0) + 1);
     }
-    return out;
-  }, [providers, providerFilter]);
+    return [...counts.entries()]
+      .map(([key, count]) => ({ key, count, meta: vendorMeta(key) }))
+      .sort(
+        (a, b) => vendorRank(a.key) - vendorRank(b.key) || a.meta.label.localeCompare(b.meta.label),
+      );
+  }, [models, providerFilter]);
 
   // Сменили провайдера — компания из старого среза больше не существует.
   const activeVendor =
@@ -222,17 +421,39 @@ export default function ChatModelMenu({
       ? vendorFilter
       : 'all';
 
-  const visibleProviders = useMemo(
+  const scope = useMemo(
     () =>
-      providers
-        .filter((p) => providerFilter === 'all' || p.key === providerFilter)
-        .map((p) => ({
-          ...p,
-          vendors: p.vendors.filter((v) => activeVendor === 'all' || v.key === activeVendor),
-        }))
-        .filter((p) => p.vendors.length > 0),
-    [providers, providerFilter, activeVendor],
+      models.filter(
+        (model) =>
+          (providerFilter === 'all' || model.provider === providerFilter) &&
+          (activeVendor === 'all' || vendorKeyOf(model) === activeVendor),
+      ),
+    [models, providerFilter, activeVendor],
   );
+  const uncensoredCount = scope.filter(isUncensored).length;
+  const censoredCount = scope.length - uncensoredCount;
+
+  // Провайдер/компания сменились и в новом срезе нет выбранного класса —
+  // возвращаемся к «Все», иначе список остаётся пустым без видимого выхода.
+  useEffect(() => {
+    if (contentFilter === 'uncensored' && uncensoredCount === 0) setContentFilter('all');
+    if (contentFilter === 'censored' && censoredCount === 0) setContentFilter('all');
+  }, [contentFilter, uncensoredCount, censoredCount]);
+
+  const filteredModels = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return scope.filter((model) => {
+      if (contentFilter === 'uncensored' && !isUncensored(model)) return false;
+      if (contentFilter === 'censored' && isUncensored(model)) return false;
+      if (!q) return true;
+      const haystack = `${studioModelLabel(model)} ${model.api_id} ${(model.tags ?? []).join(
+        ' ',
+      )} ${modelNote(model.api_id, lang) ?? ''}`.toLowerCase();
+      return haystack.includes(q);
+    });
+  }, [scope, contentFilter, query, lang]);
+
+  const groups = useMemo(() => groupModels(filteredModels), [filteredModels]);
 
   if (models.length === 0) {
     return <span className="text-xs text-graphite-500">{t.chat.notConnected}</span>;
@@ -241,22 +462,20 @@ export default function ChatModelMenu({
   const planNameForTier = (tier: ModelTier): string =>
     tier === 'yumePro' ? t.plans.items.pro.name : t.plans.items.yume.name;
 
-  const countIn = (p: ProviderGroup): number =>
-    p.vendors.reduce((sum, v) => sum + v.list.length, 0);
-
   return (
     <div className="relative" ref={rootRef}>
       <button
+        ref={buttonRef}
         type="button"
-        onClick={() => !disabled && setOpen((v) => !v)}
+        onClick={() => (open ? closeMenu() : openMenu())}
         disabled={disabled}
-        className="flex items-center gap-2 max-w-full px-3 py-1.5 rounded-xl border border-white/10 bg-graphite-900/60 text-xs text-white hover:border-white/25 transition-all disabled:opacity-50"
-        aria-haspopup="listbox"
+        className="flex max-w-full items-center gap-2 rounded-xl border border-white/10 bg-graphite-900/60 px-3 py-1.5 text-xs text-white transition-all hover:border-white/25 disabled:opacity-50"
+        aria-haspopup="dialog"
         aria-expanded={open}
         title={t.chat.model}
       >
         <span
-          className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+          className={`h-1.5 w-1.5 shrink-0 rounded-full ${
             selected?.health_status === 'down'
               ? 'bg-red-500'
               : selected?.health_status === 'ok'
@@ -265,175 +484,312 @@ export default function ChatModelMenu({
           }`}
         />
         <span className="truncate">{selected ? studioModelLabel(selected) : t.chat.model}</span>
-        <ChevronDown size={13} className={`shrink-0 transition-transform ${open ? 'rotate-180' : ''}`} />
+        <ChevronDown
+          size={13}
+          className={`shrink-0 transition-transform duration-200 ${open ? 'rotate-180' : ''}`}
+        />
       </button>
 
-      {open && (
-        <div className="fixed inset-x-2 bottom-2 z-50 max-h-[80dvh] overflow-y-auto rounded-2xl border border-white/10 bg-graphite-900/95 shadow-2xl shadow-black/40 backdrop-blur-xl studio-sheet-enter sm:absolute sm:inset-x-auto sm:bottom-auto sm:right-0 sm:top-full sm:mt-2 sm:max-h-none sm:w-[360px] sm:max-w-[92vw] sm:overflow-hidden">
-          {hiddenAdult > 0 && (
-            <p className="px-3 py-2 text-[10px] leading-relaxed text-amber-300/90 border-b border-white/5">
-              {t.chat.adultHidden(hiddenAdult)}
-            </p>
-          )}
-
-          {/* Уровень 1: провайдер. */}
-          <div className="flex items-center gap-1.5 px-2.5 pt-2 pb-1 overflow-x-auto scrollbar-hide border-b border-white/5">
-            <button
-              type="button"
-              onClick={() => {
-                setProviderFilter('all');
-                setVendorFilter('all');
-              }}
-              className={`px-2.5 py-1 rounded-full text-[11px] font-medium whitespace-nowrap transition-colors ${
-                providerFilter === 'all'
-                  ? 'bg-yume-500/20 text-yume-200 border border-yume-400/30'
-                  : 'text-graphite-400 border border-white/10 hover:text-white'
-              }`}
+      {shown &&
+        anchor &&
+        createPortal(
+          <>
+            {anchor.mobile && (
+              <div
+                className="chat-menu-overlay fixed inset-0 z-[70] bg-black/50 backdrop-blur-[2px]"
+                onMouseDown={closeMenu}
+                aria-hidden
+              />
+            )}
+            <div
+              ref={panelRef}
+              role="dialog"
+              aria-modal="true"
+              aria-label={t.chat.model}
+              className={`chat-model-panel fixed z-[71] flex flex-col overflow-hidden border border-white/10 bg-graphite-900/95 text-white shadow-2xl shadow-black/50 backdrop-blur-2xl ${
+                anchor.mobile
+                  ? 'inset-x-2 bottom-2 max-h-[82dvh] rounded-3xl'
+                  : 'rounded-2xl'
+              } ${exiting ? 'chat-menu-exit' : 'chat-menu-enter'}`}
+              style={
+                anchor.mobile
+                  ? undefined
+                  : {
+                      top: anchor.top,
+                      left: anchor.left,
+                      width: anchor.width,
+                      maxHeight: anchor.maxHeight,
+                    }
+              }
             >
-              {t.chat.filterAll} · {models.length}
-            </button>
-            {providers.map((p) => (
-              <button
-                key={p.key}
-                type="button"
-                onClick={() => {
-                  setProviderFilter(p.key);
-                  setVendorFilter('all');
-                }}
-                className={`px-2.5 py-1 rounded-full text-[11px] font-medium whitespace-nowrap transition-colors ${
-                  providerFilter === p.key
-                    ? 'bg-yume-500/20 text-yume-200 border border-yume-400/30'
-                    : 'text-graphite-400 border border-white/10 hover:text-white'
-                }`}
-              >
-                {providerLabel(p.key)} · {countIn(p)}
-              </button>
-            ))}
-          </div>
+              {anchor.mobile && (
+                <div className="flex shrink-0 justify-center pt-2" aria-hidden>
+                  <span className="h-1 w-10 rounded-full bg-white/20" />
+                </div>
+              )}
 
-          {/* Уровень 2: компания внутри провайдера. */}
-          {vendorOptions.length > 0 && (
-            <div className="flex items-center gap-1.5 px-2.5 py-1.5 overflow-x-auto scrollbar-hide border-b border-white/5">
-              <button
-                type="button"
-                onClick={() => setVendorFilter('all')}
-                className={`shrink-0 rounded-full border px-2.5 py-1 text-[10px] font-medium whitespace-nowrap transition-colors ${
-                  activeVendor === 'all'
-                    ? 'border-yume-400/30 bg-yume-500/20 text-yume-200'
-                    : 'border-white/10 text-graphite-400 hover:text-white'
-                }`}
-              >
-                {t.chat.allCompanies}
-              </button>
-              {vendorOptions.map((v) => (
-                <button
-                  key={v.key}
-                  type="button"
-                  onClick={() => setVendorFilter(v.key)}
-                  title={`${v.meta.label} · ${v.count}`}
-                  className={`flex shrink-0 items-center gap-1.5 rounded-xl border px-2 py-1 text-[10px] font-medium whitespace-nowrap transition-colors ${
-                    activeVendor === v.key
-                      ? 'border-yume-400/40 bg-yume-500/15 text-white'
-                      : 'border-white/10 text-graphite-300 hover:border-white/25 hover:text-white'
-                  }`}
-                >
-                  <span
-                    className={`flex h-5 min-w-5 items-center justify-center rounded-md border px-1 text-[8px] font-bold ${v.meta.tone}`}
-                  >
-                    {v.meta.short}
-                  </span>
-                  {v.meta.label}
-                  <span className="text-[9px] text-graphite-500">{v.count}</span>
-                </button>
-              ))}
-            </div>
-          )}
-
-          <div className="max-h-[46dvh] overflow-y-auto p-1.5 sm:max-h-80">
-            {visibleProviders.map((p) => (
-              <div key={p.key}>
-                <p className="px-2.5 pt-2 pb-1 text-[10px] uppercase tracking-wider text-graphite-500">
-                  {providerLabel(p.key)} · {countIn(p)}
+              <div className="flex shrink-0 items-center justify-between gap-2 px-3 pt-2.5">
+                <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-graphite-500">
+                  {t.chat.model}
                 </p>
-                {p.vendors.map((v) => (
-                  <div key={v.key}>
-                    <p className="px-2.5 pt-1.5 pb-0.5 text-[10px] font-semibold text-graphite-400">
-                      {v.meta.label}
-                    </p>
-                    {v.list.map((m, i) => {
-                      const isDown = m.health_status === 'down';
-                      const allowed = isModelAllowed(m.tier, plan);
-                      const cost = priceForModel(m, plan);
-                      return (
-                        <button
-                          key={m.id}
-                          type="button"
-                          disabled={!allowed}
-                          // Фон-проверка бывает ложной (старый health-крон или
-                          // временный сбой каталога), поэтому в чате модель можно
-                          // выбрать вручную: ошибка честно вернёт Y.
-                          onClick={() => {
-                            if (!allowed) return;
-                            onChange(m.id);
-                            setOpen(false);
-                          }}
-                          title={!allowed ? `${t.gen.lockedBy} ${planNameForTier(m.tier)}` : studioModelLabel(m)}
-                          style={{ animationDelay: `${i * 25}ms` }}
-                          className={`studio-row-enter w-full text-left px-2.5 py-2 rounded-lg transition-colors ${
-                            m.id === value
-                              ? 'bg-yume-500/15'
-                              : !allowed
-                                ? 'opacity-55 cursor-not-allowed'
-                                : isDown
-                                  ? 'opacity-75 hover:bg-white/5'
-                                  : 'hover:bg-white/5'
-                          }`}
-                        >
-                          <span className="flex items-center gap-2">
-                            <span className="flex-1 min-w-0 truncate text-[13px] text-white">
-                              {studioModelLabel(m)}
-                            </span>
-                            {m.rating === 'adult' && (
-                              <span className="text-[9px] font-bold px-1 py-0.5 rounded bg-red-500/80 text-white">
-                                18+
-                              </span>
-                            )}
-                            {!allowed ? (
-                              <span className="flex items-center gap-1 text-[10px] font-semibold text-amber-300 whitespace-nowrap">
-                                <Lock size={10} />
-                                {planNameForTier(m.tier)}
-                              </span>
-                            ) : (
-                              <span className="text-[11px] text-yume-300 whitespace-nowrap">◆ {cost} Y</span>
-                            )}
-                            {m.id === value && <Check size={12} className="text-yume-300" />}
-                          </span>
-                          <span className="flex items-center gap-1.5">
-                            <span className="flex-1 min-w-0 block text-[10px] text-graphite-500 truncate">
-                              {modelNote(m.api_id, lang) ?? ''}
-                            </span>
-                            {isDown && (
-                              <span className="inline-flex items-center gap-1 text-[9px] text-amber-400/90 whitespace-nowrap">
-                                <AlertTriangle size={9} /> {t.gen.providerDown}
-                              </span>
-                            )}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                ))}
+                <button
+                  type="button"
+                  onClick={closeMenu}
+                  aria-label={t.chat.closeMenu}
+                  className="rounded-lg p-1.5 text-graphite-400 transition-colors hover:bg-white/5 hover:text-white"
+                >
+                  <X size={14} />
+                </button>
               </div>
-            ))}
-          </div>
 
-          <p className="px-3 py-2 text-[10px] text-graphite-600 border-t border-white/5">
-            {freeLeft && freeLeft > 0
-              ? t.chat.freeLeft(freeLeft, freeTotal ?? PLANS[plan].weeklyChatY)
-              : t.chat.costPerMessage(selected ? priceForModel(selected, plan) : 1)}
-          </p>
-        </div>
-      )}
+              <div className="shrink-0 px-3 pb-2 pt-2">
+                <div className="flex items-center gap-2 rounded-xl border border-white/10 bg-graphite-950/60 px-2.5 py-2 transition-colors focus-within:border-yume-400/50">
+                  <Search size={14} className="shrink-0 text-graphite-500" />
+                  <input
+                    ref={searchRef}
+                    value={query}
+                    onChange={(event) => setQuery(event.target.value)}
+                    placeholder={t.chat.searchModels}
+                    className="min-w-0 flex-1 bg-transparent text-xs text-white placeholder:text-graphite-600 focus:outline-none"
+                    aria-label={t.chat.searchModels}
+                  />
+                  {query && (
+                    <button
+                      type="button"
+                      onClick={() => setQuery('')}
+                      aria-label={t.chat.closeMenu}
+                      className="rounded p-0.5 text-graphite-500 transition-colors hover:text-white"
+                    >
+                      <X size={12} />
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {hiddenAdult > 0 && (
+                <p className="shrink-0 border-b border-white/5 px-3 py-2 text-[10px] leading-relaxed text-amber-300/90">
+                  {t.chat.adultHidden(hiddenAdult)}
+                </p>
+              )}
+
+              {providers.length > 1 && (
+                <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-white/5 px-3 pb-2">
+                  <FilterChip
+                    active={providerFilter === 'all'}
+                    onClick={() => {
+                      setProviderFilter('all');
+                      setVendorFilter('all');
+                    }}
+                  >
+                    {t.chat.filterAll} · {models.length}
+                  </FilterChip>
+                  {providers.map((provider) => (
+                    <FilterChip
+                      key={provider.key}
+                      active={providerFilter === provider.key}
+                      onClick={() => {
+                        setProviderFilter(provider.key);
+                        setVendorFilter('all');
+                      }}
+                    >
+                      {providerLabel(provider.key)} · {provider.count}
+                    </FilterChip>
+                  ))}
+                </div>
+              )}
+
+              {vendorOptions.length > 1 && (
+                <div className="flex shrink-0 items-center gap-2 border-b border-white/5 px-3 pb-2 sm:hidden">
+                  <span className="shrink-0 text-[10px] font-semibold uppercase tracking-wider text-graphite-500">
+                    {t.chat.allCompanies}
+                  </span>
+                  <select
+                    value={activeVendor}
+                    onChange={(event) => setVendorFilter(event.target.value)}
+                    aria-label={t.chat.allCompanies}
+                    className="min-w-0 flex-1 rounded-lg border border-white/10 bg-graphite-950 px-2.5 py-1.5 text-xs text-white focus:border-yume-400/50 focus:outline-none"
+                  >
+                    <option value="all">{t.chat.allCompanies} · {scope.length}</option>
+                    {vendorOptions.map((vendor) => (
+                      <option key={vendor.key} value={vendor.key}>
+                        {vendor.meta.label} · {vendor.count}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              {vendorOptions.length > 1 && (
+                <div className="hidden shrink-0 flex-wrap items-center gap-1.5 border-b border-white/5 px-3 pb-2 sm:flex">
+                  <FilterChip active={activeVendor === 'all'} onClick={() => setVendorFilter('all')}>
+                    {t.chat.allCompanies}
+                  </FilterChip>
+                  {vendorOptions.map((vendor) => (
+                    <button
+                      key={vendor.key}
+                      type="button"
+                      onClick={() => setVendorFilter(vendor.key)}
+                      title={`${vendor.meta.label} · ${vendor.count}`}
+                      className={`flex shrink-0 items-center gap-1.5 rounded-xl border px-2 py-1 text-[10px] font-medium whitespace-nowrap transition-colors ${
+                        activeVendor === vendor.key
+                          ? 'border-yume-400/40 bg-yume-500/15 text-white'
+                          : 'border-white/10 text-graphite-300 hover:border-white/25 hover:text-white'
+                      }`}
+                    >
+                      <span
+                        className={`flex h-5 min-w-5 items-center justify-center rounded-md border px-1 text-[8px] font-bold ${vendor.meta.tone}`}
+                      >
+                        {vendor.meta.short}
+                      </span>
+                      {vendor.meta.label}
+                      <span className="text-[9px] text-graphite-500">{vendor.count}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {uncensoredCount > 0 && (
+                <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-white/5 px-3 pb-2">
+                  <FilterChip
+                    active={contentFilter === 'all'}
+                    onClick={() => setContentFilter('all')}
+                  >
+                    {t.chat.filterAll} · {scope.length}
+                  </FilterChip>
+                  <FilterChip
+                    active={contentFilter === 'censored'}
+                    onClick={() => setContentFilter('censored')}
+                  >
+                    {t.chat.filterCensored} · {censoredCount}
+                  </FilterChip>
+                  <FilterChip
+                    active={contentFilter === 'uncensored'}
+                    onClick={() => setContentFilter('uncensored')}
+                  >
+                    {t.chat.filterUncensored} · {uncensoredCount}
+                  </FilterChip>
+                </div>
+              )}
+
+              <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-1.5 py-1">
+                {groups.length === 0 ? (
+                  <p className="px-3 py-8 text-center text-xs text-graphite-500">
+                    {t.chat.noModelsFound}
+                  </p>
+                ) : (
+                  groups.map((provider) => {
+                    const count = provider.vendors.reduce((sum, v) => sum + v.list.length, 0);
+                    return (
+                      <div key={provider.key}>
+                        <p className="sticky top-0 z-10 bg-graphite-900/95 px-2.5 py-1.5 text-[10px] uppercase tracking-wider text-graphite-500 backdrop-blur">
+                          {providerLabel(provider.key)} · {count}
+                        </p>
+                        {provider.vendors.map((vendor) => (
+                          <div key={vendor.key}>
+                            <p className="px-2.5 pb-0.5 pt-1 text-[10px] font-semibold text-graphite-400">
+                              {vendor.meta.label}
+                            </p>
+                            {vendor.list.map((model) => {
+                              const isDown = model.health_status === 'down';
+                              const allowed = isModelAllowed(model.tier, plan);
+                              const cost = chatMessagesForBudget(freeLeft ?? 0, model);
+                              const uncensored = isUncensored(model);
+                              const note =
+                                modelNote(model.api_id, lang) ??
+                                (model.tags ?? [])
+                                  .filter((tag) => tag.toLowerCase() !== 'uncensored')
+                                  .slice(0, 3)
+                                  .join(' · ');
+                              return (
+                                <button
+                                  key={model.id}
+                                  type="button"
+                                  disabled={!allowed}
+                                  onClick={() => {
+                                    if (allowed) choose(model.id);
+                                  }}
+                                  title={
+                                    !allowed
+                                      ? `${t.gen.lockedBy} ${planNameForTier(model.tier)}`
+                                      : studioModelLabel(model)
+                                  }
+                                  className={`w-full rounded-xl px-2.5 py-2 text-left transition-colors ${
+                                    model.id === value
+                                      ? 'bg-yume-500/15 ring-1 ring-inset ring-yume-400/25'
+                                      : !allowed
+                                        ? 'cursor-not-allowed opacity-55'
+                                        : isDown
+                                          ? 'opacity-75 hover:bg-white/[0.06]'
+                                          : 'hover:bg-white/[0.06]'
+                                  }`}
+                                >
+                                  <span className="flex items-center gap-2">
+                                    <span className="min-w-0 flex-1 truncate text-[13px] text-white">
+                                      {studioModelLabel(model)}
+                                    </span>
+                                    {uncensored && (
+                                      <span className="shrink-0 rounded bg-fuchsia-500/15 px-1 py-0.5 text-[8px] font-bold uppercase tracking-wide text-fuchsia-200">
+                                        {t.chat.filterUncensored}
+                                      </span>
+                                    )}
+                                    {model.rating === 'adult' && (
+                                      <span className="shrink-0 rounded bg-red-500/80 px-1 py-0.5 text-[9px] font-bold text-white">
+                                        18+
+                                      </span>
+                                    )}
+                                    {!allowed ? (
+                                      <span className="flex shrink-0 items-center gap-1 whitespace-nowrap text-[10px] font-semibold text-amber-300">
+                                        <Lock size={10} />
+                                        {planNameForTier(model.tier)}
+                                      </span>
+                                    ) : (
+                                      <span
+                                        className="shrink-0 whitespace-nowrap text-[11px] text-yume-300"
+                                        title={`≈${chatMessageKopecks(model)} коп. за типичную реплику`}
+                                      >
+                                        ◆ ≈{cost}
+                                      </span>
+                                    )}
+                                    {model.id === value && (
+                                      <Check size={12} className="shrink-0 text-yume-300" />
+                                    )}
+                                  </span>
+                                  <span className="mt-0.5 flex items-center gap-1.5">
+                                    <span className="block min-w-0 flex-1 truncate text-[10px] text-graphite-500">
+                                      {note}
+                                    </span>
+                                    {isDown && (
+                                      <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-[9px] text-amber-400/90">
+                                        <AlertTriangle size={9} /> {t.gen.providerDown}
+                                      </span>
+                                    )}
+                                  </span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        ))}
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+
+              <p className="shrink-0 border-t border-white/5 px-3 py-2 text-[10px] text-graphite-600">
+                {freeLeft && freeLeft > 0
+                  ? t.chat.freeLimitNote(
+                      baseChatMessages(freeLeft),
+                      baseChatMessages(freeTotal ?? dailyChatKopecks(plan)),
+                      chatBalance,
+                    )
+                  : chatBalance > 0
+                    ? t.chat.chatWalletLine(chatBalance)
+                    : t.chat.quotaRenews}
+              </p>
+            </div>
+          </>,
+          document.body,
+        )}
     </div>
   );
 }

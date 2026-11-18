@@ -16,22 +16,40 @@ const SUPABASE_ANON_KEY =
   (import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined);
 
 export interface WalletSnapshot {
+  /** Y генерации — только студия. */
   balance: number;
+  /** Купленный Y чата — только реплики, не сгорает. */
+  chatBalance?: number;
   earned: number;
   plan: PlanId;
   chat: {
+    /** День, к которому относится суточная квота (ISO). */
+    day?: string;
+    /** Вся суточная квота тарифа. */
+    dayTotal?: number;
+    /** Потрачено из суточной квоты. */
+    dayUsed?: number;
+    /** Остаток суточной квоты. */
+    dayLeft?: number;
+    /** День токенного бюджета (ISO). */
+    costDay?: string;
+    /** Дневной бюджет себестоимости в копейках. */
+    costTotal?: number;
+    /** Потрачено копеек себестоимости сегодня. */
+    costUsed?: number;
+    /** Остаток токенного бюджета в копейках. */
+    costLeft?: number;
+    /** Алиасы старого снимка: теперь суточные значения. */
     week: string;
-    /** Потрачено Y из недельного бюджета. */
     used: number;
     /** Старые купленные сообщения (1 единица = 1 реплика). */
     paid: number;
-    /** Недельный Y-бюджет тарифа. */
+    /** Купленный/легаси Y чата, не сгорает. */
+    balance?: number;
     weekTotal: number;
-    /** Сколько бюджета открыто ежедневным забором. */
     weekUnlocked: number;
-    /** Остаток бюджета в Y. */
     weekLeft: number;
-    /** Устаревшее поле; равно weekLeft. */
+    /** Бесплатный остаток + купленный Y чата. */
     total: number;
   };
   claim: {
@@ -39,13 +57,23 @@ export interface WalletSnapshot {
     daysLeft: number;
     nextY: number;
     dailyY: number;
-    /** Сколько Y бюджета чата даёт сегодняшняя кнопка «Забрать». */
+    /** Кнопка «Забрать» больше не начисляет Y чата — всегда 0. */
     nextChatY?: number;
-    /** Дневная доля Y-бюджета без учёта забора. */
+    /** Суточная квота чата (начисляется автоматически). */
     dailyChatY?: number;
+    /** Дневной бюджет себестоимости чата в копейках. */
+    dailyChatKopecks?: number;
+    /** Бесплатная картинка дня ещё не потрачена. */
+    imageReady?: boolean;
+    /** Бесплатная картинка дня уже потрачена. */
+    imageUsed?: boolean;
     yStalled: boolean;
     chatStalled?: boolean;
     claimedToday: boolean;
+    /** День стрика: сколько дней подряд забирали подарок. */
+    streak?: number;
+    /** Сегодняшний подарок уже забран. */
+    streakToday?: boolean;
     /** Алиасы старого снимка; сервер отдаёт их ещё один релиз. */
     nextMessages?: number;
     dailyMessages?: number;
@@ -62,10 +90,14 @@ export interface WalletActionResult {
   /** Квитанция списания: только по ней сервер делает возврат. */
   spendId?: number;
   costY?: number;
-  /** Сколько Y бюджета чата начислено дневным забором. */
+  /** Сколько Y чата начислено ежедневным подарком. */
   grantChatY?: number;
-  /** Сколько Y списано из недельного бюджета (не с баланса). */
+  /** Сколько бесплатных картинок выдал подарок (0 или 1). */
+  grantImage?: number;
+  /** Сколько Y списано из бесплатного недельного лимита. */
   fromBudgetY?: number;
+  /** Сколько Y списано из купленного кошелька чата. */
+  fromChatBalance?: number;
   /** Алиас старого ответа. */
   grantMessages?: number;
   units?: number;

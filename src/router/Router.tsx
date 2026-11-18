@@ -17,6 +17,7 @@ type Route =
   | 'generate'
   | 'edit'
   | 'chat'
+  | 'subscription'
   | 'game'
   | 'settings'
   | 'projects'
@@ -59,6 +60,7 @@ function parseHash(): { route: Route; params: Record<string, string> } {
   if (segments[0] === 'generate') return { route: 'generate', params };
   if (segments[0] === 'edit') return { route: 'edit', params };
   if (segments[0] === 'chat') return { route: 'chat', params };
+  if (segments[0] === 'subscription') return { route: 'subscription', params };
   if (segments[0] === 'game') return { route: 'game', params };
   if (segments[0] === 'projects') return { route: 'projects', params };
   if (segments[0] === 'support') return { route: 'support', params };

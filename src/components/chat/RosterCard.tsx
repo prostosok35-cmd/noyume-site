@@ -19,11 +19,14 @@ export function AdultBadge() {
  */
 export function RosterCard({
   c,
+  worldName,
   locked,
   hasConversation,
   onView,
 }: {
   c: ChatCharacterRow;
+  /** Мир/фандом — Anime, Genshin Impact… Виден прямо на карточке. */
+  worldName?: string;
   locked: boolean;
   /** У этого персонажа уже есть сохранённый диалог. */
   hasConversation?: boolean;
@@ -50,6 +53,11 @@ export function RosterCard({
         </div>
         {c.tagline && (
           <p className="mt-0.5 truncate text-[11px] text-yume-200/80 sm:text-xs">{c.tagline}</p>
+        )}
+        {worldName && (
+          <span className="mt-1 inline-block max-w-full truncate rounded-full border border-white/10 bg-white/[0.04] px-1.5 py-0.5 text-[9px] font-medium text-graphite-300">
+            {worldName}
+          </span>
         )}
         <div className="mt-2 flex items-center justify-between gap-1.5">
           <span className="truncate text-[11px] text-yume-300 transition-transform duration-200 group-hover:translate-x-0.5 sm:text-xs">

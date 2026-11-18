@@ -355,7 +355,7 @@ export default function Game() {
         ) : tab === 'play' ? (
           <>
             {/* Миры */}
-            <div className="flex gap-2 overflow-x-auto pb-1 mb-4 -mx-1 px-1">
+            <div className="scroll-rail flex gap-2 pb-1 mb-4 -mx-1 px-1">
               {data.worlds.map((w) => {
                 const count = data.characters.filter((c) => c.world_id === w.id).length;
                 const active = w.id === worldId;
@@ -379,7 +379,7 @@ export default function Game() {
 
             {/* Персонажи мира */}
             {worldCharacters.length > 1 && (
-              <div className="flex gap-3 overflow-x-auto pb-2 mb-6">
+              <div className="scroll-rail flex gap-3 pb-2 mb-6">
                 {worldCharacters.map((c) => {
                   const active = character?.id === c.id;
                   const total = data.looks.filter((l) => l.character_id === c.id).length;

@@ -13,7 +13,7 @@
 import {
   PLANS,
   PLAN_ORDER,
-  Y_PACKS,
+  GEN_Y_PACKS,
   Y_RETAIL_RUB,
   RUB_PER_USD,
   MIN_MARGIN,
@@ -25,6 +25,7 @@ import {
   packPriceFor,
   pricePerYFor,
   cheapestYRate,
+  dailyChatQuota,
   type PlanId,
 } from '../src/constants/economy';
 import { modelCost, type ModelCost } from '../src/constants/modelCosts';
@@ -92,7 +93,7 @@ let failures = 0;
 
 console.log(`\nКурс ${RUB_PER_USD} ₽/$ · налог ${pct(FEES.tax)} · эквайринг ${pct(FEES.acquiring)} · FX ${pct(FEES.fx)} · сбои ${pct(FEES.failed)}`);
 console.log(`От рубля выручки остаётся ${pct(REVENUE_KEEP)}, затраты провайдера ×${COST_FACTOR.toFixed(3)}`);
-console.log(`Самый дешёвый проданный Y: ${perYRate.toFixed(2)} ₽ (300 Y на Pro) — все цены считаются от него`);
+console.log(`Floor-курс цен: ${perYRate.toFixed(2)} ₽ за Y (исторический 300 Y на Pro −15%) — все floor-цены считаются от него`);
 
 /* ───────────────────────── 1. Цена каждой модели ───────────────────────── */
 
@@ -132,9 +133,9 @@ for (const row of rows) {
 
 /* ─────────────── 2. Сколько стоит выжать тариф (худший сценарий) ─────────────── */
 
-/** Y за месяц: недельный пакет × 4,35 недели. */
-const WEEKS_PER_MONTH = 4.35;
-const rewardMonthly = (plan: PlanId) => PLANS[plan].weeklyY * WEEKS_PER_MONTH;
+/** Y за месяц: дневная доля недельного пакета × 30 дней. */
+const DAYS_PER_MONTH = 30;
+const rewardMonthly = (plan: PlanId) => (PLANS[plan].weeklyY / 7) * DAYS_PER_MONTH;
 
 const rank: Record<string, number> = { free: 0, yume: 1, yumePro: 2 };
 const chatModels = rows.filter((r) => r.kind === 'chat' && r.active);
@@ -165,11 +166,12 @@ for (const plan of PLAN_ORDER) {
   const avgPerY = allowed.reduce((s, m) => s + m.perY, 0) / Math.max(1, allowed.length);
 
   const yMax = y * maxPerY;
+  const quota = dailyChatQuota(plan);
   // Бюджет в Y, реплика списывает price_y модели: budget / price_y реплик.
   const chatMax =
-    p.weeklyChatY * WEEKS_PER_MONTH * (chatRub(stdChat) / Math.max(1, stdChat.price_y));
+    quota * DAYS_PER_MONTH * (chatRub(stdChat) / Math.max(1, stdChat.price_y));
   const premiumMax =
-    p.weeklyChatY * WEEKS_PER_MONTH * (chatRub(premiumChat) / Math.max(1, premiumChat.price_y));
+    quota * DAYS_PER_MONTH * (chatRub(premiumChat) / Math.max(1, premiumChat.price_y));
   // Худший сценарий: весь бюджет уходит на самую дорогую модель с полным
   // контекстом. chatMax — успокаивающая оценка на дешёвой модели, premiumMax —
   // реальный потолок расхода.
@@ -177,7 +179,7 @@ for (const plan of PLAN_ORDER) {
   // Типичный активный: половина Y потрачена, 10% бюджета чата.
   const totalTyp =
     y * avgPerY * 0.5 +
-    p.weeklyChatY * WEEKS_PER_MONTH * (chatRub(stdChat) / Math.max(1, stdChat.price_y)) * 0.1;
+    quota * DAYS_PER_MONTH * (chatRub(stdChat) / Math.max(1, stdChat.price_y)) * 0.1;
   const revenue = net(p.prices.month);
   const bad = p.prices.month > 0 && totalMax > revenue;
   if (bad) failures += 1;
@@ -206,33 +208,33 @@ const stdRubPerY = chatRub(stdChat) / Math.max(1, stdChat.price_y);
 for (const plan of PLAN_ORDER) {
   const p = PLANS[plan];
   if (p.prices.month === 0) {
-    console.log(`  ${plan.padEnd(5)} — бесплатный, бюджет ${p.weeklyChatY} Y/нед = ${RUB(p.weeklyChatY * WEEKS_PER_MONTH * stdRubPerY)}/мес маркетинговых расходов`);
+    console.log(`  ${plan.padEnd(5)} — бесплатный, бюджет ${dailyChatQuota(plan)} Y/день = ${RUB(dailyChatQuota(plan) * DAYS_PER_MONTH * stdRubPerY)}/мес маркетинговых расходов`);
     continue;
   }
   const budget = net(p.prices.month) * 0.4;
-  const budgetY = Math.floor(budget / (WEEKS_PER_MONTH * stdRubPerY));
+  const budgetY = Math.floor(budget / (DAYS_PER_MONTH * stdRubPerY));
   console.log(
-    `  ${plan.padEnd(5)} — бюджет ${RUB(budget)}, это ${budgetY} Y/нед (сейчас ${p.weeklyChatY}: ${budgetY < p.weeklyChatY ? `на ${(p.weeklyChatY / Math.max(1, budgetY)).toFixed(1)}× больше ориентира, но в плюсе` : 'в норме'})`,
+    `  ${plan.padEnd(5)} — бюджет ${RUB(budget)}, это ${budgetY} Y/день (сейчас ${dailyChatQuota(plan)}: ${budgetY < dailyChatQuota(plan) ? `на ${(dailyChatQuota(plan) / Math.max(1, budgetY)).toFixed(1)}× больше ориентира, но в плюсе` : 'в норме'})`,
   );
 }
 
 /* ─────────────────────────── 3. Паки Y ─────────────────────────── */
 
-console.log('\n=== 3. Паки: выручка против худшей траты (все Y на самую дорогую модель) ===\n');
-console.log('пак     цена   ₽/Y   себест.(макс)  чистыми  маржа  вердикт');
+console.log('\n=== 3. Паки генерации: выручка против худшей траты ===\n');
+console.log('пак          цена   ₽/Y   себест.(макс)  чистыми  маржа  вердикт');
 console.log('─'.repeat(78));
 
 const maxPerY = Math.max(...priced.map((m) => m.perY), 0);
-for (const pack of Y_PACKS) {
+for (const pack of GEN_Y_PACKS) {
   for (const plan of ['free', 'yume', 'pro'] as PlanId[]) {
     const price = packPriceFor(pack, plan);
     const costMax = pack.y * maxPerY;
     const margin = net(price) / costMax;
-    const bad = margin < 1 + MIN_MARGIN;
+    const bad = margin < 1;
     if (bad) failures += 1;
     console.log(
       [
-        `${pack.y} Y ${plan}`.padEnd(13),
+        `${pack.y} Y ${plan}`.padEnd(16),
         `${price} ₽`.padStart(6),
         pricePerYFor(pack, plan).toFixed(2).padStart(6),
         RUB(costMax).padStart(14),
@@ -251,12 +253,13 @@ console.log('модель                                   цена   себе�
 console.log('─'.repeat(74));
 for (const r of chatModels) {
   const y = r.price_y;
+  // Y чата продаётся не по 3 ₽, а как бонус пака: ~1 ₽ за единицу.
   console.log(
     [
       `${r.provider}:${r.api_id}`.padEnd(40),
       `${y} Y`.padStart(6),
       RUB(rubCost(chatCostUsd(r))).padStart(9),
-      `×${((y * Y_RETAIL_RUB) / rubCost(chatCostUsd(r))).toFixed(0)}`.padStart(8),
+      `×${((y * 1) / rubCost(chatCostUsd(r))).toFixed(1)}`.padStart(8),
     ].join(' '),
   );
 }

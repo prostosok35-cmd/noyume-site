@@ -2,10 +2,10 @@
  * Аудит текстовых моделей по фактическим токенам.
  *
  * Считает себестоимость одного сообщения по ставкам провайдера за 1M токенов,
- * сравнивает с `price_y` сверх бесплатного Y-бюджета и показывает, сколько
- * стоит недельный бюджет чата тарифа в худшем сценарии. Пакетов сообщений
- * больше нет — оплата только Y, поэтому старые расчёты «100 единиц за 4 Y»
- * здесь не используются.
+ * сравнивает с `price_y` и показывает, сколько реплик влезает в дневной бюджет
+ * тарифа (Free 50, Yume 350, Pro 1000 копеек себестоимости). Пакетов сообщений
+ * больше нет: бюджет списывается по фактическим токенам, поэтому число
+ * сообщений зависит от модели и длины контекста.
  *
  * Запуск:
  *   npx esbuild scripts/chat-token-audit.ts --bundle --platform=node --format=esm \
@@ -25,6 +25,7 @@ import {
   RUB_PER_USD,
   breakEvenForCost,
   cheapestYRate,
+  dailyChatKopecks,
   type PlanId,
 } from '../src/constants/economy';
 
@@ -224,67 +225,100 @@ for (const a of audits) {
   );
 }
 
-/* ─────────── 3. Бесплатный Y-бюджет: сколько он стоит ─────────── */
+/* ─────────── 3. Дневной бюджет чата: сколько реплик влезает ─────────── */
 
-console.log('\n=== 3. Бесплатный недельный Y-бюджет: расход сайта ===\n');
+console.log('\n=== 3. Дневной бюджет чата: реплик в день ===\n');
 console.log(
-  'тариф  Y/нед  себест.тип/мес  себест.max/мес  выручка/мес  вердикт',
+  'Бюджет — себестоимость провайдера в копейках, а не Y. Остаток не копится.\n',
 );
-console.log('─'.repeat(88));
-
-const WEEKS_PER_MONTH = 4.35;
-// Себестоимость одного Y бюджета на модели: реплика = price_y Y.
-const typicalPerY =
-  audits.reduce(
-    (sum, a) => sum + a.scenarios[typicalIndex].rub / Math.max(1, a.row.price_y),
-    0,
-  ) / audits.length;
-const premium = audits.reduce(
-  (best, a) => {
-    const rub = a.scenarios[maxIndex].rub;
-    return rub > best.rub
-      ? { model: a, perY: rub / Math.max(1, a.row.price_y), rub }
-      : best;
-  },
-  { model: audits[0], perY: 0, rub: -1 },
-);
-
-for (const plan of PLAN_ORDER) {
-  const p = PLANS[plan as PlanId];
-  const typical = p.weeklyChatY * typicalPerY;
-  const worst = p.weeklyChatY * premium.perY;
-  const revenue = p.prices.month * REVENUE_KEEP;
-  const verdict =
-    p.prices.month === 0
-      ? 'маркетинг'
-      : worst * WEEKS_PER_MONTH > revenue
-        ? `⚠ max −${RUB(worst * WEEKS_PER_MONTH - revenue)}`
-        : `+${RUB(revenue - worst * WEEKS_PER_MONTH)}`;
+const DAYS_PER_MONTH = 30;
+const planBudgets = PLAN_ORDER.map((plan) => {
+  const id = plan as PlanId;
+  return {
+    id,
+    kopecks: dailyChatKopecks(id),
+    revenue: PLANS[id].prices.month * REVENUE_KEEP,
+  };
+});
+console.log('тариф  бюджет/день  бюджет/мес  выручка/мес  запас только на чат');
+console.log('─'.repeat(78));
+for (const p of planBudgets) {
+  const month = p.kopecks * DAYS_PER_MONTH;
   console.log(
-    plan.padEnd(6) +
-      String(p.weeklyChatY).padStart(6) +
-      RUB(typical * WEEKS_PER_MONTH).padStart(15) +
-      RUB(worst * WEEKS_PER_MONTH).padStart(15) +
-      RUB(revenue).padStart(12) +
-      `  ${verdict}`,
+    p.id.padEnd(6) +
+      `${RUB(p.kopecks / 100)}`.padStart(13) +
+      `${RUB(month / 100)}`.padStart(12) +
+      `${RUB(p.revenue)}`.padStart(12) +
+      `  ${p.id === 'free' ? 'маркетинг' : RUB((p.revenue * 100 - month) / 100)}`,
   );
 }
+console.log(
+  'Запас — до подарков Y генерации: они тоже стоят денег, когда их тратят.',
+);
 
-const freePlan = PLANS.free;
-const twoDayShare = Math.round((freePlan.weeklyChatY * 2) / 7);
+/** Реплик в день при заданном сценарии: бюджет / цена реплики (минимум 1 копейка). */
+const messagesPerDay = (budget: number, rub: number) =>
+  Math.max(0, Math.floor(budget / Math.max(1, Math.ceil(rub * 100))));
+
+for (const scenario of [SCENARIOS[typicalIndex], SCENARIOS[maxIndex]]) {
+  console.log(
+    `\nСценарий «${scenario.label}»: ${scenario.input} входа + ${scenario.output} выхода`,
+  );
+  console.log(
+    'модель'.padEnd(42) +
+      'коп./репл.'.padStart(12) +
+      planBudgets.map((p) => p.id.padStart(7)).join(''),
+  );
+  console.log('─'.repeat(42 + 12 + planBudgets.length * 7));
+
+  const rowsForScenario = audits
+    .map((a) => ({
+      a,
+      rub: a.scenarios[SCENARIOS.indexOf(scenario)].rub,
+    }))
+    .sort((x, y) => x.rub - y.rub);
+  // Все дешёвые позиции + модели без цензуры + три самых дорогих:
+  // середина не нужна для решения, а «без цензуры» спрашивают отдельно.
+  const attention = rowsForScenario.filter(({ a }) =>
+    /abliterated|uncensored/i.test(a.row.api_id),
+  );
+  const shownMap = new Map<string, (typeof rowsForScenario)[number]>();
+  for (const row of [
+    ...rowsForScenario.slice(0, 12),
+    ...attention,
+    ...rowsForScenario.slice(-3),
+  ]) {
+    shownMap.set(`${row.a.row.provider}:${row.a.row.api_id}`, row);
+  }
+  for (const { a, rub } of shownMap.values()) {
+    const kopecks = Math.max(1, Math.ceil(rub * 100));
+    console.log(
+      `${a.row.provider}:${a.row.api_id}`.slice(0, 42).padEnd(42) +
+        String(kopecks).padStart(12) +
+        planBudgets
+          .map((p) => String(messagesPerDay(p.kopecks, rub)).padStart(7))
+          .join(''),
+    );
+  }
+}
+
+const cheapTypical = audits.reduce(
+  (best, a) =>
+    a.scenarios[typicalIndex].rub < best.scenarios[typicalIndex].rub ? a : best,
+  audits[0],
+);
+const typicalScenario = SCENARIOS[typicalIndex];
 console.log(
-  `\nТипичная себестоимость — среднее по ${audits.length} моделям, максимум — ` +
-    `${premium.model.row.api_id} с полным контекстом.`,
+  `\nСамая дешёвая реплика (${cheapTypical.row.api_id}): ` +
+    `${RUB(cheapTypical.scenarios[typicalIndex].rub)} при ` +
+    `${typicalScenario.input}/${typicalScenario.output}. ` +
+    'Это верхняя граница числа сообщений, а не обещание для любой модели.',
 );
 console.log(
-  `За 2 дня на Free открывается не больше ${twoDayShare} Y бюджета. ` +
-    `Худший расход: ${RUB(twoDayShare * premium.perY)}, типичный: ${RUB(
-      twoDayShare * typicalPerY,
-    )}.`,
-);
-console.log(
-  'Максимум — весь Y-бюджет подряд на самой дорогой модели с полным\n' +
-    'контекстом 10K токенов; на практике реплики короче и модель дешевле.',
+  'Ориентир интерфейса — 5 копеек за дешёвую реплику: ' +
+    `Free ${Math.floor(dailyChatKopecks('free') / 5)}, ` +
+    `Yume ${Math.floor(dailyChatKopecks('yume') / 5)}, ` +
+    `Pro ${Math.floor(dailyChatKopecks('pro') / 5)} сообщений в день.`,
 );
 
 /* ─────────── 4. Итоги ─────────── */
@@ -315,5 +349,18 @@ if (tightest) {
       `себестоимость ${RUB(tightest.rub)}, маржа ×${f(tightest.m, 2)}`,
   );
 }
+
+const maxScenario = audits.reduce(
+  (worst, a) =>
+    a.scenarios[maxIndex].rub > worst.rub
+      ? { model: `${a.row.provider}:${a.row.api_id}`, rub: a.scenarios[maxIndex].rub }
+      : worst,
+  { model: audits[0].row.api_id, rub: 0 },
+);
+console.log(
+  `\nДороже всего полный контекст: ${maxScenario.model} — ` +
+    `${RUB(maxScenario.rub)} за реплику, ` +
+    `Yume ${messagesPerDay(dailyChatKopecks('yume'), maxScenario.rub)} в день.`,
+);
 
 process.exit(priceLoss > 0 || priceBelowMin > 0 ? 1 : 0);

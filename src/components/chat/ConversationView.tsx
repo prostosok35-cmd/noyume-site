@@ -40,11 +40,18 @@ export interface ConversationViewProps {
   /** Сколько 18+ моделей скрыто без взрослого режима. */
   hiddenAdult?: number;
   modelId: string;
-  /** Тариф и остаток Y-бюджета чата — для подписи цены. */
+  /** Тариф и остаток бюджета чата — для подписи цены. */
   plan: PlanId;
+  /** Остаток и весь дневной бюджет в сообщениях (для текста). */
   chatFreeLeft: number;
   chatFreeTotal: number;
-  chatCostY: number;
+  /** Остаток и весь дневной бюджет в копейках (для меню моделей). */
+  chatBudgetLeft: number;
+  chatBudgetTotal: number;
+  /** Купленный Y чата — отдельно от бесплатного дневного бюджета. */
+  chatBalance: number;
+  /** Типичная стоимость реплики выбранной модели, копейки. */
+  chatCostKopecks: number;
   /** Дневная награда: Y + доля Y-бюджета чата. */
   claim: ClaimState;
   onClaim: () => Promise<boolean>;
@@ -147,15 +154,8 @@ export function ConversationView(p: ConversationViewProps) {
     });
   });
 
-  const chatCost = p.chatCostY;
-  const claimLabel =
-    p.claim.nextY > 0 && p.claim.nextChatY > 0
-      ? t.yume.claimNowBoth(p.claim.nextY, p.claim.nextChatY)
-      : p.claim.nextY > 0
-        ? t.yume.claimNow(p.claim.nextY)
-        : p.claim.nextChatY > 0
-          ? t.yume.claimChatOnly(p.claim.nextChatY)
-          : t.yume.claimDone;
+  const chatCost = p.chatCostKopecks;
+  const claimLabel = p.claim.ready ? t.yume.claimNow() : t.yume.claimDone;
 
   const handleClaim = async () => {
     if (claiming) return;
@@ -294,7 +294,7 @@ export function ConversationView(p: ConversationViewProps) {
 
             <div className="shrink-0 border-t border-white/5 px-4 py-3">
               <p className="text-[10px] text-graphite-400">
-                {t.chat.freeLeft(p.chatFreeLeft, p.chatFreeTotal)}
+                {t.chat.freeLimitNote(p.chatFreeLeft, p.chatFreeTotal, p.chatBalance)}
               </p>
               <p className="mt-1 text-[10px] text-graphite-600">{t.chat.savedOnServer}</p>
             </div>
@@ -364,18 +364,19 @@ export function ConversationView(p: ConversationViewProps) {
                   value={p.modelId}
                   onChange={p.onModel}
                   plan={p.plan}
-                  freeLeft={p.chatFreeLeft}
-                  freeTotal={p.chatFreeTotal}
+                  freeLeft={p.chatBudgetLeft}
+                  freeTotal={p.chatBudgetTotal}
+                  chatBalance={p.chatBalance}
                 />
               </div>
               <span className="ml-auto hidden text-[10px] text-graphite-500 sm:inline">
-                {t.chat.freeLeft(p.chatFreeLeft, p.chatFreeTotal)}
+                {t.chat.freeLimitNote(p.chatFreeLeft, p.chatFreeTotal, p.chatBalance)}
               </span>
             </div>
 
             {/* На мобильном — быстрый переход между чатами */}
             {p.conversations.length > 1 && (
-              <div className="scrollbar-hide flex shrink-0 gap-1.5 overflow-x-auto border-b border-white/5 px-3 py-1.5 lg:hidden">
+              <div className="scroll-rail flex shrink-0 gap-1.5 border-b border-white/5 px-3 py-1.5 lg:hidden">
                 {p.conversations.map((c, i) => {
                   const active = c.key === p.currentKey;
                   return (
@@ -554,9 +555,9 @@ export function ConversationView(p: ConversationViewProps) {
                   disabled={p.thinking || !p.configured}
                   className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-yume-500 text-white shadow-lg shadow-yume-500/20 transition-all hover:bg-yume-400 active:scale-95 disabled:cursor-not-allowed disabled:opacity-40"
                   title={
-                    p.chatFreeLeft > 0
-                      ? `${t.chat.freeSend} · ${p.chatFreeLeft}/${p.chatFreeTotal} Y`
-                      : t.chat.costPerMessage(chatCost)
+                    p.chatFreeLeft > 0 || p.chatBalance > 0
+                      ? `${t.chat.freeSend} · ${t.chat.messagesShort(p.chatFreeLeft)}`
+                      : t.chat.quotaRenews
                   }
                   aria-label={t.chat.freeSend}
                 >
@@ -568,7 +569,9 @@ export function ConversationView(p: ConversationViewProps) {
                 <span className="shrink-0 font-medium text-graphite-500">
                   {p.chatFreeLeft > 0
                     ? `${t.chat.freeSend} · ${p.chatFreeLeft}/${p.chatFreeTotal}`
-                    : `−${chatCost} Y`}
+                    : p.chatBalance > 0
+                      ? `${t.chat.chatWalletLine(p.chatBalance)} · ${t.chat.kopecksShort(chatCost)}`
+                      : t.chat.quotaRenews}
                 </span>
               </div>
             </div>

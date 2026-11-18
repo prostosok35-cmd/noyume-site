@@ -8,7 +8,9 @@
 /** Сбой, который стоит один раз молча повторить (транзиентный сети/провайдера). */
 export function isTransientError(message: string): boolean {
   return (/Provider error (429|5\d\d)/.test(message) ||
-    /Прокси недоступен|network|aborted|timeout/i.test(message));
+    /Прокси недоступен|network|aborted|timeout|error sending request|http2 error|stream error|refused stream|connection reset|econnreset/i.test(
+      message,
+    ));
 }
 
 /** Перегрузка провайдера (AnyChars: честное «Высокая нагрузка» вместо голой ошибки). */
@@ -25,7 +27,6 @@ export function classifyProviderError(e: unknown): 'user' | 'provider' {
   return 'user';
 }
 
-/** Единый текст для UI: не «запрос не удался», а «это не твоя вина». */
 /** Баланс провайдера исчерпан (402 / insufficient balance) — не вина пользователя. */
 export function isProviderBillingError(message: string): boolean {
   return /\b402\b|insufficient .{0,20}balance|add credits|quota exceeded/i.test(message);
@@ -42,11 +43,17 @@ export function providerErrorMessage(e: unknown, fallback: string): string {
   }
   const kind = classifyProviderError(e);
   if (kind === 'provider') {
-    const reason = e instanceof Error ? e.message : '';
-    return `Сбой не в твоём запросе — модель или провайдер сейчас недоступны. Токены вернулись, попробуй позже или выбери другую модель.${reason ? ` (${reason})` : ''}`;
+    // Никогда не показываем сырой текст провайдера: там IP, HTTP/2 streams
+    // и адреса upstream — пользователю это ничего не объясняет.
+    return 'Модель сейчас не отвечает — выбери другую или попробуй ещё раз через минуту. Токены вернулись.';
   }
   if (/Provider error 400/i.test(e instanceof Error ? e.message : '')) {
     return `Провайдер отклонил запрос (модерация или формат). Попробуй переформулировать сообщение — токены вернулись.`;
   }
-  return e instanceof Error && e.message ? e.message : fallback;
+  const raw = e instanceof Error ? e.message : '';
+  // Технические хвосты (URL, IP, http2, fetch) в UI не нужны.
+  if (!raw || /https?:\/\/|\b\d{1,3}(?:\.\d{1,3}){3}\b|http2|stream error|error sending request|fetch failed/i.test(raw)) {
+    return fallback;
+  }
+  return raw;
 }

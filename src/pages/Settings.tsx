@@ -3,7 +3,7 @@ import { Check, Coins, Database, Languages, ShieldAlert, Trash2 } from 'lucide-r
 import { useRouter } from '@/router/Router';
 import { useLang, type Lang } from '@/context/LanguageContext';
 import { useYume } from '@/context/YumeContext';
-import { PLANS } from '@/constants/economy';
+import { baseChatMessages } from '@/services/aiModels';
 import { useAdultMode } from '@/context/AdultModeContext';
 import { clearGenerations } from '@/data/generations';
 import AgeConfirmModal from '@/components/AgeConfirmModal';
@@ -71,7 +71,7 @@ function ConfirmButton({
 export default function Settings() {
   const { navigate } = useRouter();
   const { t, lang, setLang } = useLang();
-  const { balance, history, claim, claimBonus, plan, chat } = useYume();
+  const { balance, history, claim, claimBonus, chat } = useYume();
   const { adult, enable, disable } = useAdultMode();
   const [ageModal, setAgeModal] = useState(false);
   const [flash, setFlash] = useState<string | null>(null);
@@ -164,12 +164,27 @@ export default function Settings() {
           title={t.settings.tokens}
           subtitle={t.settings.tokensSub}
         >
-          <div className="flex items-center justify-between mb-4">
-            <span className="text-sm text-graphite-400">{t.settings.balance}</span>
-            <span className="flex items-center gap-1.5 font-display text-xl text-yume-300">
-              <span className="text-yume-400">◆</span>
-              {balance} <span className="text-sm text-graphite-500">Y</span>
-            </span>
+          <div className="space-y-2 mb-4">
+            <div className="flex items-center justify-between">
+              <span className="text-sm text-graphite-400">{t.settings.balance}</span>
+              <span className="flex items-center gap-1.5 font-display text-xl text-yume-300">
+                <span className="text-yume-400">◆</span>
+                {balance} <span className="text-sm text-graphite-500">Y</span>
+              </span>
+            </div>
+            <div className="flex items-center justify-between">
+              <span className="text-sm text-graphite-400">{t.settings.chatBalance}</span>
+              <span className="flex items-center gap-1.5 font-display text-xl text-sky-300">
+                <span className="text-sky-300">✦</span>
+                {baseChatMessages(chat.costLeft)}{' '}
+                <span className="text-sm text-graphite-500">{t.chat.messagesUnit}</span>
+                {chat.balance > 0 && (
+                  <span className="text-[11px] font-normal text-graphite-500">
+                    ({t.yume.chatWallet(chat.balance)})
+                  </span>
+                )}
+              </span>
+            </div>
           </div>
 
           {/* Карточка награды: недельный пакет Y и бюджет чата */}
@@ -177,10 +192,13 @@ export default function Settings() {
             <div className="flex items-center justify-between gap-3 flex-wrap">
               <div>
                 <p className="text-sm font-semibold text-white">
-                  {t.settings.reward} · {t.settings.rewardAmount(claim.dailyY, claim.dailyChatY)}
+                  {t.settings.reward} · {t.settings.rewardAmount(claim.nextChatY)}
                 </p>
                 <p className="text-xs text-graphite-400 mt-0.5">
-                  {t.settings.rewardWeekly(PLANS[plan].weeklyChatY)}
+                  {t.settings.rewardWeekly(
+                    baseChatMessages(claim.dailyChatKopecks),
+                    claim.nextChatY,
+                  )}
                 </p>
               </div>
               {claim.ready ? (
@@ -188,13 +206,7 @@ export default function Settings() {
                   onClick={async () => {
                     if (await claimBonus()) done(t.settings.rewardClaimed);
                   }}
-                  disabled={claim.nextY === 0 && claim.nextChatY === 0}
-                  title={
-                    claim.nextY === 0 && claim.nextChatY === 0
-                      ? t.settings.rewardStalled(chat.earnedYCap)
-                      : undefined
-                  }
-                  className="px-4 py-2 rounded-xl text-sm font-semibold bg-yume-500 text-white hover:bg-yume-400 active:scale-95 transition-all disabled:opacity-40 disabled:cursor-not-allowed"
+                  className="px-4 py-2 rounded-xl text-sm font-semibold bg-yume-500 text-white hover:bg-yume-400 active:scale-95 transition-all"
                 >
                   {t.settings.rewardReady}
                 </button>

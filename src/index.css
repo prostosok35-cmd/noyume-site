@@ -194,6 +194,46 @@
     -ms-overflow-style: none;
     scrollbar-width: none;
   }
+  /* Горизонтальная лента чипов: на телефоне её можно свайпать, на десктопе
+     виден тонкий ползунок и колесо мыши не застревает на краю. */
+  .scroll-rail {
+    overflow-x: auto;
+    overflow-y: hidden;
+    -webkit-overflow-scrolling: touch;
+    /* Не ловим вертикальный жест: страница должна скроллиться, если палец
+       начал движение на ленте чипов. */
+    touch-action: pan-x pan-y;
+    overscroll-behavior-x: contain;
+    scrollbar-width: thin;
+    scrollbar-color: rgb(255 255 255 / 0.18) transparent;
+    scroll-padding-inline: 0.5rem;
+  }
+  .scroll-rail::-webkit-scrollbar {
+    height: 5px;
+  }
+  .scroll-rail::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  .scroll-rail::-webkit-scrollbar-thumb {
+    border-radius: 999px;
+    background: rgb(255 255 255 / 0.18);
+  }
+  .scroll-rail:hover::-webkit-scrollbar-thumb {
+    background: rgb(255 255 255 / 0.3);
+  }
+  /* Вертикальный тонкий скролл для длинных списков чипов. */
+  .thin-scroll {
+    scrollbar-width: thin;
+    scrollbar-color: rgb(255 255 255 / 0.16) transparent;
+    overscroll-behavior: contain;
+  }
+  .thin-scroll::-webkit-scrollbar {
+    width: 5px;
+  }
+  .thin-scroll::-webkit-scrollbar-thumb {
+    border-radius: 999px;
+    background: rgb(255 255 255 / 0.16);
+  }
   /* Плавное появление сообщения из-под поля ввода (перенос AnyChars). */
   @keyframes msg-pop {
     from {
@@ -256,6 +296,57 @@
   }
   .studio-row-enter {
     animation: row-in 0.22s ease-out both;
+  }
+  /* Выбор модели чата: панель входит снизу с лёгким масштабом и
+     закрывается чуть быстрее — как меню в ChatGPT/Claude. */
+  @keyframes chat-menu-in {
+    from {
+      opacity: 0;
+      transform: translateY(8px) scale(0.985);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+    }
+  }
+  .chat-menu-enter {
+    animation: chat-menu-in 0.18s cubic-bezier(0.16, 1, 0.3, 1) both;
+    transform-origin: top right;
+  }
+  @keyframes chat-menu-out {
+    from {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+    }
+    to {
+      opacity: 0;
+      transform: translateY(6px) scale(0.99);
+    }
+  }
+  .chat-menu-exit {
+    animation: chat-menu-out 0.14s ease-in both;
+    pointer-events: none;
+    transform-origin: top right;
+  }
+  @keyframes chat-menu-overlay-in {
+    from { opacity: 0; }
+    to { opacity: 1; }
+  }
+  .chat-menu-overlay {
+    animation: chat-menu-overlay-in 0.18s ease-out both;
+  }
+  @media (max-width: 639px) {
+    .chat-menu-enter,
+    .chat-menu-exit {
+      transform-origin: bottom center;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .chat-menu-enter,
+    .chat-menu-exit,
+    .chat-menu-overlay {
+      animation: none;
+    }
   }
   /* Чат: обои мессенджера — едва заметная сетка и два цветных пятна. */
   .chat-wallpaper {
@@ -474,6 +565,17 @@
   border-color: #2f7de0;
 }
 
+/* Меню модели: панель XP с квадратными углами и bevel-рамкой. */
+:root[data-theme='windows-xp'] .chat-model-panel {
+  border-radius: 4px;
+  border-color: #7f9db9;
+  background: linear-gradient(180deg, #123a72 0%, #0e2a5c 100%);
+  box-shadow:
+    inset 1px 1px 0 rgb(214 236 255 / 0.35),
+    inset -1px -1px 0 rgb(4 31 82 / 0.85),
+    0 10px 28px rgb(0 0 0 / 0.55);
+}
+
 /* Чипы — как панели тулбара XP. */
 :root[data-theme='windows-xp'] .badge {
   border-radius: 2px;
@@ -617,6 +719,17 @@
     inset 0 1px 6px rgb(0 0 0 / 0.6),
     0 0 0 3px rgb(34 211 238 / 0.18),
     0 0 22px rgb(34 211 238 / 0.25);
+}
+
+/* Меню модели: хромированная капсула Y2K с циан/маджента-бликом. */
+:root[data-theme='y2k'] .chat-model-panel {
+  border-radius: 24px;
+  border-color: rgb(180 240 255 / 0.45);
+  background: linear-gradient(180deg, rgb(8 30 44 / 0.96), rgb(3 12 20 / 0.97));
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.55),
+    0 18px 50px rgb(0 229 255 / 0.16),
+    0 0 0 1px rgb(255 46 184 / 0.12);
 }
 
 :root[data-theme='y2k'] .badge {

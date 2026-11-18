@@ -8,6 +8,7 @@ import { createContext, useCallback, useContext, useMemo, useState } from 'react
 import type { ReactNode } from 'react';
 
 const LS_ADULT = 'yume:adult-mode';
+const LS_GATE = 'yume:age-gate';
 
 interface AdultModeContextValue {
   /** true — 18+ контент и adult-модели разрешены к показу. */
@@ -30,11 +31,15 @@ export function AdultModeProvider({ children }: { children: ReactNode }) {
   const enable = useCallback((accepted: boolean): void => {
     if (!accepted) return; // без галки нет прав — модал не закрывается как «включено»
     window.localStorage.setItem(LS_ADULT, 'on');
+    // Гейт первого входа хранит выбор «меньше 18» и иначе гасит режим 18+
+    // сразу после включения. Явное подтверждение возраста перезаписывает выбор.
+    window.localStorage.setItem(LS_GATE, 'adult');
     setAdult(true);
   }, []);
 
   const disable = useCallback((): void => {
     window.localStorage.removeItem(LS_ADULT);
+    window.localStorage.setItem(LS_GATE, 'minor');
     setAdult(false);
   }, []);
 

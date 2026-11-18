@@ -1,18 +1,16 @@
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { X, Coins } from 'lucide-react';
+import { X, Coins, MessageCircle, ArrowRight } from 'lucide-react';
+import { useRouter } from '@/router/Router';
 import { useYume } from '@/context/YumeContext';
 import { useLang } from '@/context/LanguageContext';
+import { baseChatMessages } from '@/services/aiModels';
 import {
+  GEN_Y_PACKS,
   PLANS,
   PLAN_ORDER,
-  Y_PACKS,
-  packDiscountPercent,
   packPriceFor,
-  planPrice,
   pricePerYFor,
-  type PlanId,
-  type PlanPeriod,
 } from '@/constants/economy';
 
 interface YumePanelProps {
@@ -25,22 +23,20 @@ interface YumePanelProps {
  * Рендерится через портал в body: компонент живёт внутри <header>, а у того
  * при скролле включается backdrop-blur — backdrop-filter создаёт containing
  * block для position:fixed, и панель обрезалась по высоте навбара.
- * Награда ежедневная: каждый день человек забирает дневную долю недельного
- * пакета Y и дневную долю Y-бюджета чата (пропущенный день не переносится).
- * Остаток недели сгорает в понедельник. Пакетов сообщений больше нет:
- * сверх бюджета реплика оплачивается Y по цене выбранной модели.
+ * Награда ежедневная: бесплатная картинка 1K на доступной модели и стрик. Суточная
+ * квота чата начисляется сама при первом запросе дня и не копится. Тарифы
+ * живут на отдельной странице `#/subscription` — здесь только кошелёк,
+ * подарок, паки Y генерации и история.
  */
 export default function YumePanel({ open, onClose }: YumePanelProps) {
-  const { balance, claim, claimBonus, history, plan, setPlan, chat } = useYume();
+  const { balance, claim, claimBonus, history, plan, chat } = useYume();
   const { t } = useLang();
-  const [period, setPeriod] = useState<PlanPeriod>('month');
+  const { navigate } = useRouter();
   const [claimNote, setClaimNote] = useState<string | null>(null);
 
   const claimDaily = async () => {
-    const nextY = claim.nextY;
-    const nextChatY = claim.nextChatY;
     if (await claimBonus()) {
-      setClaimNote(t.yume.claimSuccess(nextY, nextChatY));
+      setClaimNote(t.yume.claimSuccess());
     }
   };
 
@@ -51,6 +47,10 @@ export default function YumePanel({ open, onClose }: YumePanelProps) {
     100,
     Math.round((chat.earnedY / Math.max(1, chat.earnedYCap)) * 100),
   );
+  // Ориентир по дешёвой модели: точное число зависит от выбранной модели.
+  const baseLeft = baseChatMessages(chat.costLeft);
+  const baseTotal = baseChatMessages(chat.costTotal);
+  const baseUsed = baseChatMessages(chat.costUsed);
 
   // Фикс бага «панель обрезается при скролле колесиком»: открытая панель
   // блокирует скролл фона (тело и один общий overflow-lock на window),
@@ -101,31 +101,48 @@ export default function YumePanel({ open, onClose }: YumePanelProps) {
         </div>
 
         <div className="p-4 sm:p-5 space-y-6">
-          {/* Баланс */}
-          <div className="rounded-2xl border border-yume-400/25 bg-yume-500/10 p-5 text-center">
-            <p className="text-xs uppercase tracking-wider text-graphite-400 mb-1">
-              {t.yume.balanceTitle}
-            </p>
-            <p className="font-display text-4xl font-bold text-white flex items-center justify-center gap-2">
-              <span className="text-yume-400">◆</span>
-              {balance}
-              <span className="text-lg text-graphite-500">Y</span>
-            </p>
+          {/* Два кошелька: генерация и чат */}
+          <div className="grid grid-cols-2 gap-2">
+            <div className="rounded-2xl border border-yume-400/25 bg-yume-500/10 p-4 text-center">
+              <p className="text-[10px] uppercase tracking-wider text-graphite-400 mb-1">
+                {t.yume.genBalanceTitle}
+              </p>
+              <p className="font-display text-2xl font-bold text-white flex items-center justify-center gap-1.5">
+                <span className="text-yume-400">◆</span>
+                {balance}
+                <span className="text-sm text-graphite-500">Y</span>
+              </p>
+            </div>
+            <div className="rounded-2xl border border-sky-400/25 bg-sky-500/10 p-4 text-center">
+              <p className="text-[10px] uppercase tracking-wider text-graphite-400 mb-1">
+                {t.yume.chatBalanceTitle}
+              </p>
+              <p className="font-display text-2xl font-bold text-white flex items-center justify-center gap-1.5">
+                <MessageCircle size={16} className="text-sky-300" />
+                {baseLeft}
+                <span className="text-sm text-graphite-500">{t.chat.messagesUnit}</span>
+              </p>
+              <p className="text-[10px] text-graphite-500 mt-1">
+                {chat.balance > 0
+                  ? t.yume.chatWallet(chat.balance)
+                  : t.yume.chatWeek(baseLeft, baseTotal)}
+              </p>
+            </div>
           </div>
 
-          {/* Что осталось в чате: недельный Y-бюджет, купленное, потолок Y */}
+          {/* Что осталось в чате: суточная квота, купленное, потолок Y */}
           <section>
             <h3 className="text-sm font-semibold text-graphite-200 mb-1">{t.yume.chatTitle}</h3>
             <div className="rounded-xl border border-white/10 bg-graphite-800/40 p-3 space-y-2.5">
               <div>
                 <div className="flex items-baseline justify-between gap-2 text-xs">
                   <span className="text-graphite-200">
-                    {t.yume.chatWeek(chat.weekLeft, chat.weekTotal)}
+                    {t.yume.chatWeek(baseLeft, baseTotal)}
                   </span>
                   <span className="text-[10px] text-graphite-500">{t.yume.weekEnds}</span>
                 </div>
                 <p className="text-[10px] text-graphite-500 mt-0.5">
-                  {t.yume.chatWeekHint(chat.weekUnlocked, chat.weekTotal)}
+                  {t.yume.chatWeekHint(baseUsed, baseTotal)}
                 </p>
               </div>
 
@@ -156,6 +173,13 @@ export default function YumePanel({ open, onClose }: YumePanelProps) {
                 </p>
               </div>
 
+              {chat.balance > 0 && (
+                <div>
+                  <p className="text-xs text-graphite-200">{t.yume.chatWallet(chat.balance)}</p>
+                  <p className="text-[10px] text-graphite-500 mt-0.5">{t.yume.chatWalletHint}</p>
+                </div>
+              )}
+
               {chat.boughtY > 0 && (
                 <div>
                   <p className="text-xs text-graphite-200">{t.yume.chatBoughtY(chat.boughtY)}</p>
@@ -178,7 +202,7 @@ export default function YumePanel({ open, onClose }: YumePanelProps) {
             </div>
           </section>
 
-          {/* Ежедневная награда: Y и дневная доля бюджета чата */}
+          {/* Ежедневная награда: бесплатная картинка и бюджет чата */}
           <section>
             <h3 className="text-sm font-semibold text-graphite-200 mb-1">
               {t.yume.packTitle}
@@ -187,9 +211,18 @@ export default function YumePanel({ open, onClose }: YumePanelProps) {
 
             <div className="rounded-xl border border-yume-400/25 bg-yume-500/10 p-4">
               <p className="text-sm font-semibold text-white">
-                {t.yume.packLine(claim.dailyY, claim.dailyChatY)}
+                {claim.claimedToday && claim.imageReady
+                  ? t.yume.packImageReady
+                  : claim.imageUsed
+                    ? t.yume.packImageUsed
+                    : t.yume.packLine()}
               </p>
-              <p className="text-[11px] text-graphite-400 mt-1">{t.yume.packAuto}</p>
+              <p className="text-[11px] text-graphite-400 mt-1">
+                {t.yume.packAuto(claim.nextChatY, baseChatMessages(claim.dailyChatKopecks))}
+              </p>
+              <p className="text-[11px] text-yume-200 mt-2">
+                🔥 {claim.claimedToday ? t.yume.streak(claim.streak) : t.yume.streakHint(claim.streak)}
+              </p>
 
               <div className="mt-3">
                 {claim.ready ? (
@@ -197,20 +230,11 @@ export default function YumePanel({ open, onClose }: YumePanelProps) {
                     onClick={() => void claimDaily()}
                     className="w-full px-4 py-2.5 rounded-xl text-sm font-semibold bg-yume-500 text-white hover:bg-yume-400 active:scale-95 transition-all"
                   >
-                    {claim.nextY > 0 && claim.nextChatY > 0
-                      ? t.yume.claimNowBoth(claim.nextY, claim.nextChatY)
-                      : claim.nextY > 0
-                        ? t.yume.claimNow(claim.nextY)
-                        : t.yume.claimChatOnly(claim.nextChatY)}
+                    {t.yume.claimNow()}
                   </button>
                 ) : (
                   <p className="w-full px-4 py-2.5 rounded-xl text-sm font-medium border border-white/10 text-graphite-400 text-center">
                     {claim.claimedToday ? t.yume.claimDone : t.settings.rewardWait()}
-                  </p>
-                )}
-                {claim.ready && claim.nextY === 0 && claim.nextChatY > 0 && (
-                  <p className="text-[11px] text-amber-300/90 mt-2 text-center">
-                    {t.yume.claimStalled(chat.earnedYCap)}
                   </p>
                 )}
                 {claimNote && (
@@ -220,12 +244,12 @@ export default function YumePanel({ open, onClose }: YumePanelProps) {
             </div>
           </section>
 
-          {/* Паки Y — основной способ получить токены: цена за Y падает с объёмом. */}
+          {/* Паки — Y генерации. Y чата покупается отдельно на странице подписок. */}
           <section>
             <h3 className="text-sm font-semibold text-graphite-200 mb-1">{t.yPacks.title}</h3>
             <p className="text-xs text-graphite-500 mb-3">{t.yPacks.sub}</p>
             <div className="space-y-2">
-              {Y_PACKS.map((pack) => {
+              {GEN_Y_PACKS.map((pack) => {
                 const price = packPriceFor(pack, plan);
                 const perY = pricePerYFor(pack, plan);
                 const basePerY = pack.rub / pack.y;
@@ -240,7 +264,7 @@ export default function YumePanel({ open, onClose }: YumePanelProps) {
                   >
                     <div className="min-w-0 flex-1">
                       <p className="text-sm font-semibold text-white flex items-center gap-2">
-                        ◆ {pack.y} Y
+                        {t.yPacks.genComposition(pack.y)}
                         {pack.popular && (
                           <span className="text-[9px] font-bold uppercase tracking-wide px-1.5 py-0.5 rounded bg-yume-500/30 text-yume-200">
                             {t.yPacks.best}
@@ -252,12 +276,6 @@ export default function YumePanel({ open, onClose }: YumePanelProps) {
                           <span className="line-through mr-1.5">{basePerY.toFixed(1)} ₽</span>
                         )}
                         {t.yPacks.perY(perY.toFixed(1))}
-                        {PLANS[plan].packDiscount > 0 && (
-                          <span className="text-yume-300">
-                            {' · '}
-                            {t.yPacks.discount(packDiscountPercent(plan))}
-                          </span>
-                        )}
                       </p>
                     </div>
                     <div className="text-right shrink-0">
@@ -277,80 +295,22 @@ export default function YumePanel({ open, onClose }: YumePanelProps) {
             <p className="text-[11px] text-graphite-600 mt-2">{t.yPacks.soon}</p>
           </section>
 
-          {/* Подписка: пропуск к классу моделей, Y-бюджет чата и скидка на паки. */}
+          {/* Тарифы вынесены на отдельную страницу: панель — только Y. */}
           <section>
-            <h3 className="text-sm font-semibold text-graphite-200 mb-1">{t.plans.title}</h3>
-            <p className="text-xs text-graphite-500 mb-3">{t.plans.sub}</p>
-
-            {/* Период: неделя на пробу, месяц выгоднее в день */}
-            <div className="grid grid-cols-2 gap-1 p-1 rounded-xl border border-white/10 bg-graphite-950/60 mb-2">
-              {(['week', 'month'] as PlanPeriod[]).map((p) => (
-                <button
-                  key={p}
-                  onClick={() => setPeriod(p)}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all duration-200 ${
-                    period === p
-                      ? 'bg-yume-500/20 text-white ring-1 ring-yume-400/40'
-                      : 'text-graphite-400 hover:text-white'
-                  }`}
-                >
-                  {p === 'week' ? t.plans.periodWeek : t.plans.periodMonth}
-                </button>
-              ))}
+            <div className="rounded-xl border border-yume-400/25 bg-yume-500/10 p-4">
+              <p className="text-sm font-semibold text-white">{t.plans.title}</p>
+              <p className="text-[11px] text-graphite-400 mt-1">{t.plans.sub}</p>
+              <button
+                onClick={() => {
+                  onClose();
+                  navigate('subscription');
+                }}
+                className="mt-3 w-full inline-flex items-center justify-center gap-1.5 rounded-lg bg-yume-500 px-3 py-2 text-xs font-semibold text-white hover:bg-yume-400 active:scale-[0.98] transition-all"
+              >
+                {t.subscriptions.title}
+                <ArrowRight size={12} />
+              </button>
             </div>
-            <div className="space-y-2">
-              {PLAN_ORDER.map((id: PlanId) => {
-                const p = PLANS[id];
-                const copy = t.plans.items[id];
-                const isCurrent = plan === id;
-                return (
-                  <div
-                    key={id}
-                    className={`rounded-xl border p-3 transition-colors ${
-                      isCurrent
-                        ? 'border-yume-400/60 bg-yume-500/10'
-                        : p.highlight
-                          ? 'border-yume-400/25 bg-graphite-800/40'
-                          : 'border-white/10 bg-graphite-800/40'
-                    }`}
-                  >
-                    <div className="flex items-baseline justify-between gap-2">
-                      <span className="text-sm font-semibold text-white">{copy.name}</span>
-                      <span className="text-xs text-graphite-400">
-                        {planPrice(id, period) > 0
-                          ? t.plans.price(planPrice(id, period), period)
-                          : t.plans.freePrice}
-                      </span>
-                    </div>
-                    <p className="text-[11px] text-graphite-500 mb-2">{copy.tagline}</p>
-                    <ul className="space-y-0.5">
-                      {copy.perks.map((perk) => (
-                        <li key={perk} className="text-[11px] text-graphite-300 flex gap-1.5">
-                          <span className="text-yume-400">◆</span>
-                          {perk}
-                        </li>
-                      ))}
-                    </ul>
-                    <button
-                      onClick={() => void setPlan(id)}
-                      disabled={isCurrent}
-                      className={`mt-2.5 w-full px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
-                        isCurrent
-                          ? 'border border-yume-400/40 text-yume-200 cursor-default'
-                          : 'bg-yume-500 text-white hover:bg-yume-400 active:scale-[0.98]'
-                      }`}
-                    >
-                      {isCurrent
-                        ? p.packDiscount > 0
-                          ? `${t.plans.current} · ${t.yPacks.discount(packDiscountPercent(id))}`
-                          : t.plans.current
-                        : t.plans.activate}
-                    </button>
-                  </div>
-                );
-              })}
-            </div>
-            <p className="text-[11px] text-graphite-600 mt-2">{t.plans.demo}</p>
           </section>
 
           {/* Пополнение (позже) */}

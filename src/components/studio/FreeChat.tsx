@@ -5,9 +5,9 @@ import { useYume } from '@/context/YumeContext';
 import { useAdultMode } from '@/context/AdultModeContext';
 import { MAX_MESSAGES_PER_CHAT } from '@/services/chatEngine';
 import {
+  chatMessageKopecks,
   fetchChatModels,
   isChatModelAvailable,
-  priceForModel,
   type StudioModel,
 } from '@/services/aiModels';
 import ChatModelMenu from '@/components/chat/ChatModelMenu';
@@ -21,6 +21,7 @@ import {
   listConversationsRemote,
   loadConversation,
   loadFreeConversation,
+  maybeCompactConversation,
   renameConversation,
   saveDraft,
   saveFreeConversation,
@@ -157,7 +158,9 @@ export default function FreeChat() {
   const activeModel = models.find(
     (m) => m.id === modelId && isChatModelAvailable(m, plan, adult),
   );
-  const chatCost = activeModel ? priceForModel(activeModel, plan) : chat.costY;
+  const perMessageKopecks = activeModel ? chatMessageKopecks(activeModel) : 5;
+  const messagesLeft = Math.max(0, Math.floor(chat.costLeft / perMessageKopecks));
+  const messagesTotal = Math.max(1, Math.floor(chat.costTotal / perMessageKopecks));
 
   const persist = (next: StoredChat['messages']) => {
     setMessages(next);
@@ -242,13 +245,23 @@ export default function FreeChat() {
     thinkingRef.current = true;
 
     try {
+      // Старая часть диалога уже сжата — отправляем память + последние
+      // реплики, чтобы не оплачивать всю историю на каждом ходу.
+      const stored = convKey ? loadConversation(convKey) : null;
+      const historyToSend = stored?.summary ? next.slice(-12) : next;
       // Прокси ищет модель по api_id провайдера — UUID строки он не знает
       // и отвечал 403 «Model is not allowed».
       const answer = await chatCompletion(
-        next.map((x) => ({ role: x.role, content: x.content })),
-        { modelId: m.api_id },
+        historyToSend.map((x) => ({ role: x.role, content: x.content })),
+        {
+          modelId: m.api_id,
+          provider: m.provider,
+          summary: stored?.summary,
+        },
       );
-      persist([...next, msg('assistant', answer)]);
+      const finished = [...next, msg('assistant', answer)];
+      persist(finished);
+      if (convKey) maybeCompactConversation(convKey, finished);
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
       setError(
@@ -280,9 +293,9 @@ export default function FreeChat() {
         <MessageCircle size={16} className="text-yume-300" />
         <span className="text-sm font-semibold text-white">{t.studioChat.title}</span>
         <span className="text-[11px] text-graphite-500">
-          {chat.freeLeft > 0
-            ? t.chat.freeLeft(chat.freeLeft, chat.freeTotal)
-            : t.chat.costPerMessage(chatCost)}
+          {chat.costLeft > 0 || chat.balance > 0
+            ? t.chat.freeLimitNote(messagesLeft, messagesTotal, chat.balance)
+            : t.chat.quotaRenews}
         </span>
         <div className="ml-auto flex flex-wrap items-center gap-1.5">
           {/* На телефоне список чатов скрыт, поэтому «новый чат» — здесь */}
@@ -300,8 +313,9 @@ export default function FreeChat() {
             value={modelId}
             onChange={setModelId}
             plan={plan}
-            freeLeft={chat.freeLeft}
-            freeTotal={chat.freeTotal}
+            freeLeft={chat.costLeft}
+            freeTotal={chat.costTotal}
+            chatBalance={chat.balance}
             hiddenAdult={hiddenAdult}
             disabled={!configured}
           />
@@ -472,9 +486,9 @@ export default function FreeChat() {
               disabled={thinking || !configured}
               className="btn-primary shrink-0 disabled:opacity-50 disabled:cursor-not-allowed"
               title={
-                chat.freeLeft > 0
-                  ? `${t.chat.freeSend} · ${chat.freeLeft}/${chat.freeTotal} Y`
-                  : t.chat.costPerMessage(chatCost)
+                chat.costLeft > 0 || chat.balance > 0
+                  ? `${t.chat.freeSend} · ${t.chat.messagesShort(messagesLeft)}`
+                  : t.chat.quotaRenews
               }
             >
               <Send size={16} />

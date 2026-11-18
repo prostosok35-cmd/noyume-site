@@ -76,6 +76,16 @@ function resolveProvider(provider: string | null): { apiKey: string; baseUrl: st
         ? { apiKey: pboKey, baseUrl: "https://problembo.com/apis/v1/client" }
         : null;
     }
+    // Vibecode — основной провайдер, отдельный секрет VIBECODE_API_KEY.
+    if (provider === "vibecode") {
+      const vibecodeKey = Deno.env.get("VIBECODE_API_KEY") ?? defaultKey;
+      return vibecodeKey
+        ? {
+            apiKey: vibecodeKey,
+            baseUrl: (Deno.env.get("VIBECODE_BASE_URL") ?? "https://vibecode.moe/v1").replace(/\/+$/, ""),
+          }
+        : null;
+    }
     return defaultKey
       ? {
           apiKey: defaultKey,
@@ -88,6 +98,64 @@ function resolveProvider(provider: string | null): { apiKey: string; baseUrl: st
   return { apiKey: key, baseUrl: (entry.base_url ?? "").replace(/\/+$/, "") };
 }
 
+/**
+ * Каталоги Vibecode (chat/image — /models, видео/музыка — /media/models).
+ *
+ * Почему не генерация: 17.11.2026 при 68 параллельных POST провайдер отбивал
+ * HTTP/2-потоки («refused stream»), и ai-health случайно красил рабочие модели
+ * в down. Каталоги бесплатные, не шлют генераций и кэшируются на запуск семьи
+ * моделей — один-два GET вместо десятков платных проб.
+ */
+interface VibecodeCatalog {
+  ids: Set<string>;
+  errors: string[];
+}
+
+/** Кэш живёт 30 секунд: хватает на один прогон и не залипает в тёплом isolate. */
+const VIBECODE_CATALOG_TTL_MS = 30_000;
+const vibecodeCatalogCache = new Map<
+  string,
+  { at: number; promise: Promise<VibecodeCatalog> }
+>();
+
+async function fetchVibecodeCatalog(base: string, apiKey: string): Promise<VibecodeCatalog> {
+  const cached = vibecodeCatalogCache.get(base);
+  if (cached && Date.now() - cached.at < VIBECODE_CATALOG_TTL_MS) {
+    return await cached.promise;
+  }
+
+  const pending = (async (): Promise<VibecodeCatalog> => {
+    const ids = new Set<string>();
+    const errors: string[] = [];
+    await Promise.all(
+      ["models", "media/models"].map(async (path) => {
+        try {
+          const res = await fetch(`${base}/${path}`, {
+            headers: { Authorization: `Bearer ${apiKey}` },
+            signal: AbortSignal.timeout(15_000),
+          });
+          if (!res.ok) {
+            errors.push(`/${path}: provider ${res.status}`);
+            return;
+          }
+          const body = (await res.json().catch(() => null)) as
+            | { data?: Array<{ id?: string }>; models?: Array<{ id?: string }> }
+            | null;
+          for (const item of [...(body?.data ?? []), ...(body?.models ?? [])]) {
+            if (item?.id) ids.add(item.id);
+          }
+        } catch (e) {
+          errors.push(`/${path}: ${e instanceof Error ? e.message : "network error"}`);
+        }
+      }),
+    );
+    return { ids, errors };
+  })();
+
+  vibecodeCatalogCache.set(base, { at: Date.now(), promise: pending });
+  return await pending;
+}
+
 /** Мини-запрос к провайдеру: chat — 1 токен, image — самый дешёвый prompt. */
 async function probeModel(
   apiKey: string,
@@ -97,6 +165,16 @@ async function probeModel(
 ): Promise<{ ok: boolean; error: string | null }> {
   const base = baseUrl.replace(/\/+$/, "");
   const headers = { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` };
+
+  // Vibecode: бесплатные /models + /media/models — без десятков платных проб.
+  if (/vibecode\.moe/.test(base)) {
+    const catalog = await fetchVibecodeCatalog(base, apiKey);
+    if (catalog.ids.has(apiId)) return { ok: true, error: null };
+    const suffix = catalog.errors.length > 0
+      ? ` (каталог: ${catalog.errors.join("; ")})`
+      : "";
+    return { ok: false, error: `модели нет в каталоге Vibecode${suffix}` };
+  }
 
   // Ofox: каталог /models публичный и бесплатный, у моделей префикс
   // провайдера (openai/gpt-6-luna) — сверяем точный id.

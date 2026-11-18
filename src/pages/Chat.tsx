@@ -5,9 +5,10 @@ import { useYume } from '@/context/YumeContext';
 import { useAdultMode } from '@/context/AdultModeContext';
 import { MAX_MESSAGES_PER_CHAT } from '@/services/chatEngine';
 import {
+  baseChatMessages,
+  chatMessageKopecks,
   fetchChatModels,
   isChatModelAvailable,
-  priceForModel,
   type StudioModel,
 } from '@/services/aiModels';
 import {
@@ -21,6 +22,7 @@ import {
   isAiConfigured,
   listCharacterConversations,
   loadConversation,
+  maybeCompactConversation,
   saveConversation,
   saveDraft,
   setChatModel,
@@ -28,8 +30,10 @@ import {
   type StoredChat,
 } from '@/services/aiChat';
 import {
+  fetchActiveWorlds,
   fetchChatCharacters,
   type ChatCharacterRow,
+  type WorldRow,
 } from '@/utils/admin';
 import { isTransientError, providerErrorMessage } from '@/services/providerErrors';
 import { loadWithQuietRetry } from '@/services/silentRetry';
@@ -72,6 +76,9 @@ export default function Chat() {
   const [rosterError, setRosterError] = useState(false);
   const [rosterLoading, setRosterLoading] = useState(true);
   const [filter, setFilter] = useState<Filter>('all');
+  /** Мир/фандом персонажа: anime, Genshin, Zenless Zone Zero… */
+  const [worldFilter, setWorldFilter] = useState<string>('all');
+  const [worlds, setWorlds] = useState<WorldRow[]>([]);
   const [view, setView] = useState<View>({ kind: 'roster' });
 
   // Смена экрана (лента → профиль → диалог) начинается сверху: иначе после
@@ -127,6 +134,23 @@ export default function Chat() {
     return cleanup;
   }, [loadRoster]);
 
+  // Миры — вторая ось фильтра: SFW/18+ отвечает за контент, мир — за фандом.
+  // Ошибку здесь не показываем: без миров чат работает как раньше.
+  useEffect(() => {
+    if (!configured) return;
+    let alive = true;
+    fetchActiveWorlds()
+      .then((rows) => {
+        if (alive) setWorlds(rows);
+      })
+      .catch(() => {
+        /* фильтр миров просто не появится */
+      });
+    return () => {
+      alive = false;
+    };
+  }, [configured]);
+
   // Модели — с сервера
   useEffect(() => {
     if (!configured) return;
@@ -157,10 +181,13 @@ export default function Chat() {
   useEffect(() => {
     if (models.length === 0) return;
     setModelId((cur) => {
-      const selected = models.find((m) => m.id === cur);
-      if (selected && isChatModelAvailable(selected, plan, adult)) return cur;
       const usable = models.filter((m) => isChatModelAvailable(m, plan, adult));
-      return (usable.find((m) => m.health_status !== 'down') ?? usable[0])?.id ?? '';
+      const selected = usable.find((m) => m.id === cur);
+      if (selected && selected.health_status !== 'down') return cur;
+      // Выбранная модель может быть живой по каталогу, но провайдер уже
+      // отвечает ошибкой. Уводим на первую здоровую, чтобы первый же
+      // отправленный запрос не упал; вручную «мёртвую» всё ещё можно выбрать.
+      return (usable.find((m) => m.health_status !== 'down') ?? selected ?? usable[0])?.id ?? '';
     });
   }, [models, plan, adult]);
 
@@ -193,7 +220,12 @@ export default function Chat() {
     setView({ kind: 'conversation', character });
     setMessages(thread);
     setDraft(stored.draft ?? ''); // свой черновик этого диалога
-    if (stored.modelId && models.some((m) => m.id === stored.modelId)) setModelId(stored.modelId);
+    // Модель диалога вспоминаем, только если провайдер жив: иначе старый
+    // выбор тянул бы мёртвую модель обратно после каждой загрузки.
+    if (stored.modelId) {
+      const remembered = models.find((m) => m.id === stored.modelId);
+      if (remembered && remembered.health_status !== 'down') setModelId(remembered.id);
+    }
     setError(null);
   };
 
@@ -295,10 +327,21 @@ export default function Chat() {
      * это отдельное списание. */
     // Прокси ищет модель по api_id провайдера, а не по UUID строки в ai_models:
     // с UUID он отвечал 403 «Model is not allowed» и чат не работал вовсе.
+    // Если старая часть уже сжата в память — отправляем summary + последние
+    // реплики, а не всю историю. Так персонаж помнит сцену, но каждый ход
+    // не оплачивает весь текст заново.
+    const stored = loadConversation(convKey);
+    const outgoing = [...messages, userMsg];
+    const historyToSend = stored.summary ? outgoing.slice(-12) : outgoing;
     const ask = () =>
       chatCompletion(
-        [...messages, userMsg].map((m) => ({ role: m.role, content: m.content })),
-        { modelId: chatModel?.api_id ?? modelId, characterId: character.id },
+        historyToSend.map((m) => ({ role: m.role, content: m.content })),
+        {
+          modelId: chatModel?.api_id ?? modelId,
+          provider: chatModel?.provider,
+          characterId: character.id,
+          summary: stored.summary,
+        },
       );
 
     try {
@@ -312,7 +355,9 @@ export default function Chat() {
         await new Promise((r) => setTimeout(r, 1200));
         answer = await ask();
       }
-      persist([...messages, userMsg, msg('assistant', answer)]);
+      const finished = [...messages, userMsg, msg('assistant', answer)];
+      persist(finished);
+      maybeCompactConversation(convKey, finished);
     } catch (e) {
       // Неотправленное сообщение возвращается в поле (AnyChars, часть 3):
       // пользовательский текст не теряется, можно сразу доправить и послать заново.
@@ -372,7 +417,9 @@ export default function Chat() {
     // подписки. 18+ по-прежнему скрыты без взрослого режима.
     const visibleModels = models.filter((m) => m.rating === 'sfw' || adult);
     const selectedModel = models.find((m) => m.id === modelId && modelAllowed(m));
-    const messageCost = selectedModel ? priceForModel(selectedModel, plan) : chat.costY;
+    const perMessageKopecks = selectedModel ? chatMessageKopecks(selectedModel) : 5;
+    const messagesLeft = Math.max(0, Math.floor(chat.costLeft / perMessageKopecks));
+    const messagesTotal = Math.max(1, Math.floor(chat.costTotal / perMessageKopecks));
     return (
       <ConversationView
         active={view.character}
@@ -392,9 +439,12 @@ export default function Chat() {
         hiddenAdult={adult ? 0 : models.filter((m) => m.rating === 'adult').length}
         modelId={activeAllowed() ? modelId : ''}
         plan={plan}
-        chatFreeLeft={chat.freeLeft}
-        chatFreeTotal={chat.freeTotal}
-        chatCostY={messageCost}
+        chatFreeLeft={messagesLeft}
+        chatFreeTotal={messagesTotal}
+        chatBudgetLeft={chat.costLeft}
+        chatBudgetTotal={chat.costTotal}
+        chatBalance={chat.balance}
+        chatCostKopecks={perMessageKopecks}
         claim={claim}
         onClaim={claimBonus}
         canClear={messages.length > 0 && !thinking}
@@ -412,8 +462,14 @@ export default function Chat() {
 
   // ── Лента ─────────────────────────────────────────────────────────────
   void convTick; // бейджи «есть диалог» пересчитываются на каждом рендере
-  const filtered = characters.filter((c) => filter === 'all' || c.category === filter);
+  const inWorld = (c: ChatCharacterRow) => worldFilter === 'all' || c.world_id === worldFilter;
+  const filtered = characters.filter(
+    (c) => (filter === 'all' || c.category === filter) && inWorld(c),
+  );
+  const worldCount = (id: string) => characters.filter((c) => c.world_id === id).length;
   const isLocked = (c: ChatCharacterRow) => c.category === 'adult' && !adult;
+  const worldIsEmpty =
+    worldFilter !== 'all' && characters.every((c) => c.world_id !== worldFilter);
 
   return (
     <div className="relative z-10 px-4 sm:px-6 lg:px-8 pt-24 pb-16 min-h-screen">
@@ -423,27 +479,71 @@ export default function Chat() {
             <h1 className="font-display text-3xl font-bold text-white">{t.chat.title}</h1>
             <p className="mt-1 text-graphite-400">{t.chat.sub}</p>
           </div>
-          <div className="flex items-center gap-1.5 text-yume-200 text-sm font-semibold">
+          <div
+            className="flex items-center gap-1.5 text-sm font-semibold text-yume-200"
+            title={t.chat.freeLimitNote(
+              baseChatMessages(chat.costLeft),
+              baseChatMessages(chat.costTotal),
+              chat.balance,
+            )}
+          >
             <Sparkles size={14} className="text-yume-400" />
-            {balance} Y
+            {t.chat.messagesShort(baseChatMessages(chat.costLeft))}
+            {chat.balance > 0 && (
+              <span className="text-graphite-400">+{chat.balance} Y</span>
+            )}
           </div>
         </div>
 
-        {/* Фильтры */}
-        <div className="flex gap-2 mb-5 overflow-x-auto scrollbar-hide">
-          {FILTERS.map((f) => (
-            <button
-              key={f.id}
-              onClick={() => setFilter(f.id)}
-              className={`px-4 py-2 rounded-full text-sm font-medium whitespace-nowrap transition-all ${
-                filter === f.id
-                  ? 'bg-white text-graphite-950'
-                  : 'border border-white/10 text-graphite-300 hover:text-white hover:border-white/25'
-              }`}
-            >
-              {t.chat[f.key]}
-            </button>
-          ))}
+        {/* Фильтры: контент (SFW/18+) и мир персонажа (Anime, Genshin…). */}
+        <div className="mb-5 space-y-2.5">
+          <div className="scroll-rail flex gap-2 pb-1">
+            {FILTERS.map((f) => (
+              <button
+                key={f.id}
+                onClick={() => setFilter(f.id)}
+                className={`px-4 py-2 rounded-full text-sm font-medium whitespace-nowrap transition-all ${
+                  filter === f.id
+                    ? 'bg-white text-graphite-950'
+                    : 'border border-white/10 text-graphite-300 hover:text-white hover:border-white/25'
+                }`}
+              >
+                {t.chat[f.key]}
+              </button>
+            ))}
+          </div>
+
+          {worlds.length > 0 && (
+            <div className="scroll-rail flex items-center gap-1.5 pb-1">
+              <span className="mr-1 shrink-0 text-[10px] font-semibold uppercase tracking-wider text-graphite-600">
+                {t.chat.filterWorlds}
+              </span>
+              <button
+                onClick={() => setWorldFilter('all')}
+                className={`shrink-0 rounded-full border px-3 py-1.5 text-[11px] font-medium whitespace-nowrap transition-colors ${
+                  worldFilter === 'all'
+                    ? 'border-yume-400/40 bg-yume-500/20 text-yume-100'
+                    : 'border-white/10 text-graphite-400 hover:border-white/25 hover:text-white'
+                }`}
+              >
+                {t.chat.allWorlds} · {characters.length}
+              </button>
+              {worlds.map((world) => (
+                <button
+                  key={world.id}
+                  onClick={() => setWorldFilter(world.id)}
+                  className={`shrink-0 rounded-full border px-3 py-1.5 text-[11px] font-medium whitespace-nowrap transition-colors ${
+                    worldFilter === world.id
+                      ? 'border-yume-400/40 bg-yume-500/20 text-yume-100'
+                      : 'border-white/10 text-graphite-400 hover:border-white/25 hover:text-white'
+                  }`}
+                >
+                  {world.name}
+                  <span className="ml-1 text-[9px] opacity-60">{worldCount(world.id)}</span>
+                </button>
+              ))}
+            </div>
+          )}
         </div>
 
         {/* Ростер: честный экран ошибки с retry + спиннер загрузки (AnyChars) */}
@@ -461,13 +561,22 @@ export default function Chat() {
         ) : rosterLoading ? (
           <RosterSkeletonGrid count={4} />
         ) : filtered.length === 0 ? (
-          <RosterEmpty text={filter === 'all' ? t.chat.emptyRoster : t.chat.emptyFilter} />
+          <RosterEmpty
+            text={
+              characters.length === 0
+                ? t.chat.emptyRoster
+                : worldIsEmpty
+                  ? t.chat.worldEmpty
+                  : t.chat.emptyFilter
+            }
+          />
         ) : (
           <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 sm:gap-3 lg:grid-cols-4">
             {filtered.map((c) => (
               <RosterCard
                 key={c.id}
                 c={c}
+                worldName={worlds.find((w) => w.id === c.world_id)?.name}
                 locked={isLocked(c)}
                 hasConversation={hasCharacterConversations(c.id)}
                 onView={(character) => setView({ kind: 'profile', character })}

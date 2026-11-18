@@ -81,7 +81,7 @@ const VIDEO_ASPECT = '16:9';
 const AUDIO_SECONDS = 15;
 
 export default function Generate() {
-  const { balance, plan } = useYume();
+  const { balance, plan, claim } = useYume();
   const { adult } = useAdultMode();
   const { t } = useLang();
   const { navigate } = useRouter();
@@ -161,7 +161,14 @@ export default function Generate() {
       ? quoteY
       : priceForModel(model, plan, priceUnits)
     : null;
-  const missing = priceY !== null && balance < priceY ? priceY - balance : 0;
+  /**
+   * Бесплатная картинка дня: сервер отдаёт её только за стандартный 1K
+   * (1024x1024 / 768x1024), поэтому 2K/4K и видео считаются как обычно.
+   */
+  const freeImage = model?.kind === 'image' && resolution === '1K' && claim.imageReady;
+  const effectivePrice = freeImage ? 0 : priceY;
+  const missing =
+    effectivePrice !== null && balance < effectivePrice ? effectivePrice - balance : 0;
 
   // Quote запрашивается при выборе модели (не на каждый символ промпта:
   // цена зависит только от длительности/формата).
@@ -173,6 +180,7 @@ export default function Generate() {
     estimateCostY({
       modelKind: model.kind,
       modelId: model.api_id,
+      provider: model.provider,
       plan,
       ...(model.kind === 'video' ? { duration: VIDEO_DURATION, aspectRatio: VIDEO_ASPECT } : {}),
       ...(model.kind === 'music' || model.kind === 'sfx' ? { duration: AUDIO_SECONDS } : {}),
@@ -180,8 +188,8 @@ export default function Generate() {
       .then((y) => {
         if (alive) setQuoteY(y);
       })
-      .catch((e) => {
-        if (alive) setQuoteError(e instanceof Error ? e.message : 'Не удалось узнать цену');
+      .catch(() => {
+        if (alive) setQuoteError(t.gen.unknownError);
       });
     return () => {
       alive = false;
@@ -205,7 +213,7 @@ export default function Generate() {
   };
 
   const runGeneration = async () => {
-    if (!model || priceY === null || busy || !prompt.trim()) return;
+    if (!model || effectivePrice === null || busy || !prompt.trim()) return;
     setError(null);
     setBusy(true);
     busyRef.current = true;
@@ -230,10 +238,15 @@ export default function Generate() {
           rating: model.rating,
           kind: 'image',
           imageUrl: url,
-          chargedY: priceY,
+          chargedY: effectivePrice ?? 0,
         });
       }
-      setMedia({ kind: tool, url, model: studioModelLabel(model), chargedY: priceY });
+      setMedia({
+        kind: tool,
+        url,
+        model: studioModelLabel(model),
+        chargedY: effectivePrice ?? 0,
+      });
       // Видео сервер уже положил в приватный user-uploads (signed URL на
       // 7 дней) — повторно качать и архивировать его не нужно.
       if (/\/storage\/v1\/object\/(sign|public)\//.test(url)) {
@@ -248,7 +261,7 @@ export default function Generate() {
         const file = await uploadUserMedia(await r.blob(), {
           prompt: prompt.trim(),
           modelLabel: studioModelLabel(model),
-          chargedY: priceY,
+          chargedY: effectivePrice ?? 0,
         });
         setSavedState({ status: 'saved', fileId: file.id });
       } catch (e2) {
@@ -270,7 +283,12 @@ export default function Generate() {
   };
 
   const planInfo = PLANS[plan];
-  const canRun = !busy && Boolean(model) && Boolean(prompt.trim()) && priceY !== null && model?.health_status !== 'down';
+  const canRun =
+    !busy &&
+    Boolean(model) &&
+    Boolean(prompt.trim()) &&
+    effectivePrice !== null &&
+    model?.health_status !== 'down';
 
   return (
     <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 pt-24 pb-10">
@@ -291,7 +309,10 @@ export default function Generate() {
               <span className="text-yume-300">−{discountPercent(plan)}%</span>
             )}
           </span>
-          <span className="rounded-xl border border-yume-400/25 bg-yume-500/10 px-3 py-2 text-xs font-semibold text-yume-100">
+          <span
+            title={t.yume.genBalanceTitle}
+            className="rounded-xl border border-yume-400/25 bg-yume-500/10 px-3 py-2 text-xs font-semibold text-yume-100"
+          >
             ◆ {balance} Y
           </span>
         </div>
@@ -370,7 +391,8 @@ export default function Generate() {
                 )}
                 {media.kind === 'audio' && <audio src={media.url} controls className="w-full" />}
                 <p className="text-xs text-graphite-400">
-                  {media.model} · −{media.chargedY} Y
+                  {media.model} ·{' '}
+                  {media.chargedY > 0 ? `−${media.chargedY} Y` : t.gen.freeGift}
                   {savedState.status === 'saving' && (
                     <span className="ml-2 text-yume-300">· сохраняем…</span>
                   )}
@@ -493,8 +515,14 @@ export default function Generate() {
             <div className="rounded-xl border border-white/10 bg-graphite-950/40 p-3">
               <div className="flex items-center justify-between gap-2 text-sm">
                 <span className="text-graphite-300">{t.gen.willCost}</span>
-                <span className="text-yume-300 font-bold">
-                  {priceY !== null ? `◆ ${priceY} Y` : quoteError ? '— Y' : '…'}
+                <span className={freeImage ? 'text-emerald-300 font-bold' : 'text-yume-300 font-bold'}>
+                  {freeImage
+                    ? t.gen.freeGift
+                    : priceY !== null
+                      ? `◆ ${priceY} Y`
+                      : quoteError
+                        ? '— Y'
+                        : '…'}
                 </span>
               </div>
               <p className="text-[11px] text-graphite-500 mt-1">
@@ -526,11 +554,14 @@ export default function Generate() {
               {missing > 0 && !busy && (
                 <p className="text-xs text-amber-300 mt-2">{t.gen.notEnough(missing)}</p>
               )}
-              {quoteError && <p className="text-xs text-amber-300 mt-2">цена: {quoteError}</p>}
+              {quoteError && (
+                <p className="text-xs text-amber-300 mt-2">
+                  Не удалось узнать цену — попробуй другую модель.
+                </p>
+              )}
               {model?.health_status === 'down' && (
                 <p className="text-xs text-red-300 mt-2">
                   Модель сейчас не отвечает — выбери другую.
-                  {model.health_error ? ` (${model.health_error})` : ''}
                 </p>
               )}
               {needsQuote && model?.kind === 'video' && (

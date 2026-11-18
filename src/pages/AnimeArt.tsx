@@ -57,8 +57,7 @@ export default function AnimeArt() {
         {/* Compact header — filter chips double as the page title context */}
         <div
           ref={scrollRef}
-          className="reveal flex gap-2 mb-6 overflow-x-auto pb-2 -mx-3 px-3 sm:mx-0 sm:px-0 sm:flex-wrap scrollbar-hide"
-          style={{ scrollbarWidth: 'none' }}
+          className="reveal scroll-rail flex gap-2 mb-6 pb-2 -mx-3 px-3 sm:mx-0 sm:px-0 sm:flex-wrap"
         >
           {(availableFilters.length > 1 ? availableFilters : filters).map((f) => (
             <button

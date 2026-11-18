@@ -26,6 +26,7 @@ import Admin from '@/pages/Admin';
 import Generate from '@/pages/Generate';
 import PhotoEdit from '@/pages/PhotoEdit';
 import Chat from '@/pages/Chat';
+import Subscription from '@/pages/Subscription';
 import Game from '@/pages/Game';
 import Settings from '@/pages/Settings';
 
@@ -53,6 +54,8 @@ function AppContent() {
         return <PhotoEdit />;
       case 'chat':
         return <Chat />;
+      case 'subscription':
+        return <Subscription />;
       case 'game':
         return <Game />;
       case 'settings':

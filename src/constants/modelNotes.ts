@@ -107,6 +107,56 @@ export const MODEL_NOTES: Record<string, ModelNote> = {
     en: 'Cinematic look and synced audio — the priciest video',
   },
 
+  // ── Vibecode: видео и музыка ──────────────────────────────────────────
+  'seedance-2.0-mini': {
+    ru: 'Самое дешёвое видео Vibecode: 480p, 4–15 секунд, со звуком',
+    en: 'Cheapest Vibecode video: 480p, 4–15 seconds, with sound',
+  },
+  'seedance-2.0-fast': {
+    ru: 'Быстрый Seedance: черновик со звуком за пару минут',
+    en: 'Fast Seedance: a sound-ready draft in a couple of minutes',
+  },
+  'seedance-2.0': {
+    ru: 'Баланс деталей и цены, до 1080p и 15 секунд',
+    en: 'Balanced detail and price, up to 1080p and 15 seconds',
+  },
+  'seedance-2.5': {
+    ru: 'Киношная картинка и звук, клипы до 30 секунд',
+    en: 'Cinematic look and sound, clips up to 30 seconds',
+  },
+  'minimax-h3': {
+    ru: 'Плавная камера и 2K, длины 4–15 секунд',
+    en: 'Smooth camera and 2K, 4–15 second clips',
+  },
+  'happyhorse-1.1': {
+    ru: 'Живая мимика и движение, до 1080p',
+    en: 'Lively faces and motion, up to 1080p',
+  },
+  'happyhorse-1.0': {
+    ru: 'Предыдущая HappyHorse: 720p/1080p, только текст в видео',
+    en: 'Previous HappyHorse: 720p/1080p, text-to-video only',
+  },
+  'wan-3.0': {
+    ru: 'Универсальное видео Wan: 480p–1080p, 5–15 секунд',
+    en: 'All-round Wan video: 480p–1080p, 5–15 seconds',
+  },
+  'wan-3.0-prime': {
+    ru: 'Старшая Wan: стабильнее лица и сложное движение',
+    en: 'Bigger Wan: steadier faces and complex motion',
+  },
+  'kling-3.0': {
+    ru: 'Кинематографичный Kling: режимы std/pro, 5–15 секунд',
+    en: 'Cinematic Kling: std/pro modes, 5–15 seconds',
+  },
+  'suno-v4.5': {
+    ru: 'Трек по описанию: слова, стиль и настроение',
+    en: 'A song from a prompt: lyrics, style and mood',
+  },
+  'suno-v6': {
+    ru: 'Новее и чище v4.5: вокал, аранжировка и микс',
+    en: 'Newer and cleaner than v4.5: vocals, arrangement and mix',
+  },
+
   // ── Problembo: 18+ картинки и видео ───────────────────────────────────
   'waifu-studio-2.6': {
     ru: 'Главная вайфу-модель: аниме, 18+, до 12 вариантов за раз',
@@ -217,6 +267,20 @@ export const MODEL_NOTES: Record<string, ModelNote> = {
   'grok-4-7': {
     ru: 'Умнее и аккуратнее в сложных сценах, лучше держит длинный контекст',
     en: 'Smarter in complex scenes, holds long context better',
+  },
+
+  // ── Vibecode: uncensored-чат ──────────────────────────────────────────
+  'glm-5.3-flash-abliterated': {
+    ru: 'Быстрый uncensored-чат без фильтров: хорош для RP и коротких реплик',
+    en: 'Fast uncensored chat without filters: good for RP and short replies',
+  },
+  'deepseek-v4.1-flash-abliterated': {
+    ru: 'Uncensored DeepSeek: рассуждает и держит длинную сцену',
+    en: 'Uncensored DeepSeek: reasons well and holds a long scene',
+  },
+  'kimi-k3.1-pro-uncensored': {
+    ru: 'Флагман Kimi без цензуры; если провайдер временно лежит — попробуй позже',
+    en: 'Kimi flagship without censorship; if the provider is down, try again later',
   },
 
   // ── Картинки ──────────────────────────────────────────────────────────

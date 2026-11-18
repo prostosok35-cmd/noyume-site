@@ -1,6 +1,12 @@
 import { useMemo, useState } from 'react';
 import { Cpu, Boxes, Sparkles, Wand2, Lock, Check, AlertTriangle, Layers } from 'lucide-react';
-import { priceForModel, studioModelLabel, type StudioKind, type StudioModel } from '@/services/aiModels';
+import {
+  priceForModel,
+  providerRank,
+  studioModelLabel,
+  type StudioKind,
+  type StudioModel,
+} from '@/services/aiModels';
 import { useLang } from '@/context/LanguageContext';
 import { useAdultMode } from '@/context/AdultModeContext';
 import {
@@ -67,7 +73,10 @@ export default function ProviderBoard({ models, locked, value, onChange, plan, t
       }
       map.get(m.provider)!.push(m);
     }
-    return order.map((key, i) => {
+    return order
+      .slice()
+      .sort((a, b) => providerRank(a) - providerRank(b))
+      .map((key, i) => {
       const list = map.get(key)!;
       const byKind = new Map<StudioKind, StudioModel[]>();
       for (const m of list) {
@@ -124,7 +133,7 @@ export default function ProviderBoard({ models, locked, value, onChange, plan, t
   return (
     <div className="rounded-2xl border border-white/10 bg-graphite-900/60 overflow-hidden">
       {/* Ряд провайдеров — только иконки, без имён */}
-      <div className="flex items-center gap-2 p-2 overflow-x-auto border-b border-white/5">
+      <div className="scroll-rail flex items-center gap-2 p-2 border-b border-white/5">
         {providers.map((p) => {
           const Icon = PROVIDER_ICONS[p.index % PROVIDER_ICONS.length];
           const isActive = p.key === activeKey;

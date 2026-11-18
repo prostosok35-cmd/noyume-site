@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
-import { Menu, X, Palette, Settings as SettingsIcon, Wand2, MessageCircle, Package, FolderCode, LifeBuoy, Sparkles, Gamepad2 } from 'lucide-react';
+import { Menu, X, Palette, Settings as SettingsIcon, Wand2, MessageCircle, Package, FolderCode, LifeBuoy, Sparkles, Gamepad2, Crown } from 'lucide-react';
 import { useRouter } from '@/router/Router';
 import { useLang } from '@/context/LanguageContext';
 import YumeBadge from './YumeBadge';
@@ -10,7 +10,7 @@ interface NavbarProps {
   onOpenAppearance: () => void;
 }
 
-const icons = { animeart: Sparkles, generate: Wand2, chat: MessageCircle, game: Gamepad2, packs: Package, projects: FolderCode, support: LifeBuoy } as const;
+const icons = { animeart: Sparkles, generate: Wand2, chat: MessageCircle, subscription: Crown, game: Gamepad2, packs: Package, projects: FolderCode, support: LifeBuoy } as const;
 
 /**
  * Верхняя навигация: единый tab-набор, виден на всех роутах.
@@ -34,6 +34,7 @@ export default function Navbar({ onOpenAppearance }: NavbarProps) {
     { route: 'animeart', label: t.nav.animeart },
     { route: 'generate', label: t.nav.generate },
     { route: 'chat', label: t.nav.chat },
+    { route: 'subscription', label: t.nav.subscription },
     { route: 'game', label: t.nav.game },
     { route: 'packs', label: t.nav.packs },
     { route: 'projects', label: t.nav.projects },

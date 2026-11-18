@@ -34,6 +34,9 @@ function toServerPayload(conv: StoredChat) {
     messages: Array.isArray(conv.messages) ? conv.messages : [],
     modelId: typeof conv.modelId === 'string' ? conv.modelId : '',
     draft: typeof conv.draft === 'string' ? conv.draft : undefined,
+    // undefined — сервер не трогает сохранённую память (см. chatStore).
+    summary: typeof conv.summary === 'string' ? conv.summary : undefined,
+    summaryUpTo: typeof conv.summaryUpTo === 'string' ? conv.summaryUpTo : undefined,
   };
 }
 
@@ -157,10 +160,14 @@ export async function chatCompletion(
   messages: ChatTurnMessage[],
   opts: {
     modelId: string;
+    /** Провайдер выбранной строки: api_id повторяется у Vibecode и Ofox. */
+    provider?: string;
     characterId?: string;
     systemId?: string;
     maxTokens?: number;
     temperature?: number;
+    /** Сжатая память старых сцен: уходит отдельным system-сообщением. */
+    summary?: string;
     /** Пароль админки: служебные вызовы не должны тратить кошелёк устройства. */
     adminPassword?: string;
   },
@@ -177,9 +184,11 @@ export async function chatCompletion(
         : headers(),
       body: JSON.stringify({
         modelId: opts.modelId,
+        provider: opts.provider,
         messages,
         characterId: opts.characterId,
         systemId: opts.systemId,
+        summary: opts.summary,
         maxTokens: opts.maxTokens ?? 600,
         temperature: opts.temperature ?? 0.9,
       }),
@@ -213,6 +222,85 @@ export async function chatCompletion(
   return data.content.trim();
 }
 
+/**
+ * Сжатие старой части диалога в память. Вызывается из фона, когда история
+ * перевалила за порог: последние реплики остаются дословно, старое — в
+ * summary. Полная история при этом остаётся видимой и в localStorage.
+ *
+ * Ошибка компакции не должна мешать чату: возвращаем null и живём дальше
+ * на обычной обрезке сервера.
+ */
+async function compactHistory(
+  messages: StoredChat['messages'],
+  summary: string,
+): Promise<string | null> {
+  const url = proxyUrl();
+  if (!url || !SUPABASE_ANON_KEY) return null;
+  try {
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: headers(),
+      body: JSON.stringify({
+        kind: 'compact',
+        // Провайдер и модель нужны только для выбора дешёвого архивиста;
+        // сервер всё равно использует свой дешёвый тариф.
+        modelId: 'glm-5.3-flash',
+        provider: 'vibecode',
+        messages: messages.map((m) => ({ role: m.role, content: m.content })),
+        summary,
+      }),
+    });
+    if (!res.ok) return null;
+    const data = (await res.json().catch(() => null)) as { summary?: unknown } | null;
+    return typeof data?.summary === 'string' && data.summary.trim()
+      ? data.summary.trim()
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+const COMPACT_AFTER = 24;
+const COMPACT_KEEP = 8;
+const COMPACT_EVERY = 12;
+const compacting = new Set<string>();
+
+/** Fire-and-forget: сжать старую часть диалога, если пришло время. */
+export function maybeCompactConversation(
+  convKey: string,
+  allMessages: StoredChat['messages'],
+): void {
+  if (!convKey || allMessages.length < COMPACT_AFTER || compacting.has(convKey)) return;
+  const stored = loadConversation(convKey);
+  const upToIndex = stored.summaryUpTo
+    ? allMessages.findIndex((m) => m.id === stored.summaryUpTo)
+    : -1;
+  const sinceSummary = allMessages.length - (upToIndex + 1);
+  if (stored.summary && sinceSummary < COMPACT_EVERY) return;
+
+  // Сжимаем только то, что ещё не вошло в память. Иначе каждый следующий
+  // summary получал бы уже сжатые реплики заново: дороже и с риском
+  // потерять факты при пересказе пересказа.
+  const unsummarized = upToIndex >= 0 ? allMessages.slice(upToIndex + 1) : allMessages;
+  const older = unsummarized.slice(0, -COMPACT_KEEP);
+  if (older.length < 8) return;
+  compacting.add(convKey);
+  void (async () => {
+    try {
+      const summary = await compactHistory(older, stored.summary ?? '');
+      if (!summary) return;
+      const latest = loadConversation(convKey);
+      saveConversation(convKey, {
+        ...latest,
+        summary,
+        summaryUpTo: older.at(-1)?.id,
+      });
+    } finally {
+      compacting.delete(convKey);
+    }
+  })();
+}
+
 // --- Выбор модели чата (персистится отдельно) ---
 
 export function getChatModel(): string | null {
@@ -230,6 +318,10 @@ export interface StoredChat {
   modelId: string;
   /** Недописанный черновик — свой у каждого диалога (AnyChars, часть 3). */
   draft?: string;
+  /** Сжатая память старой части диалога (локально; история остаётся полной). */
+  summary?: string;
+  /** id последней реплики, вошедшей в summary. */
+  summaryUpTo?: string;
   /** Мета диалога: автозаголовок/переименование, хранится рядом с сообщениями. */
   title?: string;
 }
@@ -428,6 +520,8 @@ export function loadConversation(convKey: string): StoredChat {
         messages: conv.messages,
         modelId: typeof conv.modelId === 'string' ? conv.modelId : '',
         draft: typeof conv.draft === 'string' ? conv.draft : '',
+        summary: typeof conv.summary === 'string' ? conv.summary : undefined,
+        summaryUpTo: typeof conv.summaryUpTo === 'string' ? conv.summaryUpTo : undefined,
       };
     }
     return { messages: [], modelId: '' };
@@ -455,6 +549,15 @@ export async function loadConversationRemote(convKey: string): Promise<StoredCha
     ),
     modelId: typeof remote.model_id === 'string' ? remote.model_id : '',
     draft: typeof remote.draft === 'string' ? remote.draft : '',
+    // Старые строки сервера не знали о памяти — не теряем локальную.
+    summary:
+      typeof remote.summary === 'string' && remote.summary.trim()
+        ? remote.summary
+        : local.summary,
+    summaryUpTo:
+      typeof remote.summary_up_to === 'string' && remote.summary_up_to
+        ? remote.summary_up_to
+        : local.summaryUpTo,
   };
   const remoteUpdatedAt = remote.updated_at ? new Date(remote.updated_at).getTime() : 0;
   const localUpdatedAt = local.messages.at(-1)?.at
@@ -499,12 +602,17 @@ export function saveConversation(convKey: string, chat: StoredChat, maxConversat
       const firstUser = chat.messages.find((m) => m.role === 'user');
       if (firstUser) chat.title = firstUser.content.trim().slice(0, 50) || chat.title;
     }
-    // Черновик не затираем: если в вызове не передан новый draft,
-    // сохраняем тот, что лежит в сторе (мог быть обновлён saveDraft).
+    // Черновик и память не затираем: если в вызове их нет, сохраняем
+    // предыдущие (draft мог обновиться saveDraft, summary — компакцией).
     const prev = store[convKey];
-    merged = chat.draft === undefined && prev && typeof prev.draft === 'string'
-      ? { ...chat, draft: prev.draft }
-      : chat;
+    merged = { ...chat };
+    if (chat.draft === undefined && prev && typeof prev.draft === 'string') {
+      merged.draft = prev.draft;
+    }
+    if (chat.summary === undefined && prev && typeof prev.summary === 'string') {
+      merged.summary = prev.summary;
+      merged.summaryUpTo = prev.summaryUpTo;
+    }
     store[convKey] = merged;
     // LRU-кэш теперь щедрее (50): сервер держит все, кэш только ускоряет рендер.
     const keys = Object.keys(store);

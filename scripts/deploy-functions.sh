@@ -14,26 +14,26 @@ fi
 echo "==> Deploy admin-api"
 npx supabase functions deploy admin-api \
   --project-ref "$PROJECT_REF" \
-  --use-api --no-verify-jwt
+  --use-api --no-verify-jwt --yes
 
 echo "==> Deploy ai-proxy"
 npx supabase functions deploy ai-proxy \
   --project-ref "$PROJECT_REF" \
-  --use-api --no-verify-jwt
+  --use-api --no-verify-jwt --yes
 
 echo "==> Deploy ai-health"
 npx supabase functions deploy ai-health \
   --project-ref "$PROJECT_REF" \
-  --use-api --no-verify-jwt
+  --use-api --no-verify-jwt --yes
 
 echo "==> Deploy wallet-api"
 npx supabase functions deploy wallet-api \
   --project-ref "$PROJECT_REF" \
-  --use-api --no-verify-jwt
+  --use-api --no-verify-jwt --yes
 
 echo "==> Deploy user-media"
 npx supabase functions deploy user-media \
   --project-ref "$PROJECT_REF" \
-  --use-api --no-verify-jwt
+  --use-api --no-verify-jwt --yes
 
-echo "==> Готово. Секреты: OFOX_API_KEY, PROBLEMBO_API_TOKEN, ALLOWED_ORIGINS, ADMIN_PASSWORD."
+echo "==> Готово. Секреты: AI_API_KEY / VIBECODE_API_KEY, OFOX_API_KEY, PROBLEMBO_API_TOKEN, ALLOWED_ORIGINS, ADMIN_PASSWORD."

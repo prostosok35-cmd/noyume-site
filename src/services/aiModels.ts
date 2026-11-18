@@ -7,7 +7,13 @@
 
 import supabaseClient from '@/utils/supabase';
 import { getDeviceKey } from '@/services/chatStore';
-import { isModelAllowed, priceFor, type PlanId } from '@/constants/economy';
+import {
+  COST_FACTOR,
+  RUB_PER_USD,
+  isModelAllowed,
+  priceFor,
+  type PlanId,
+} from '@/constants/economy';
 import { modelCostFor } from '@/constants/modelCosts';
 
 const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL as string | undefined;
@@ -18,6 +24,18 @@ const SUPABASE_ANON_KEY =
 export type StudioKind = 'chat' | 'image' | 'image-edit' | 'video' | 'tts' | 'music' | 'sfx';
 
 export type HealthStatus = 'unknown' | 'ok' | 'down';
+
+/**
+ * Порядок провайдеров в студии и чате. Живой каталог приходит из ai_models
+ * вперемешку по sort_order, поэтому место провайдера задаём здесь, а не
+ * миграцией: vibecode — основной, problembo — второй, ofox — третий.
+ */
+export const PROVIDER_PRIORITY = ['vibecode', 'problembo', 'ofox'] as const;
+
+export function providerRank(provider: string | null | undefined): number {
+  const at = PROVIDER_PRIORITY.indexOf((provider ?? '') as (typeof PROVIDER_PRIORITY)[number]);
+  return at === -1 ? PROVIDER_PRIORITY.length + 1 : at;
+}
 
 export interface StudioModel {
   id: string;
@@ -66,6 +84,48 @@ export function priceForModel(m: StudioModel, plan: PlanId, units = 1): number {
   const baseY = Math.ceil(m.price_y * units);
   const cost = modelCostFor(m);
   return priceFor(baseY, plan, cost ? cost.usd * units : null);
+}
+
+/** 1 USD провайдера в копейках с учётом FX и доли сбоев. */
+const KOPECKS_PER_USD = RUB_PER_USD * COST_FACTOR * 100;
+
+/**
+ * Типичная стоимость одной реплики в копейках: 2K входа (короткая история)
+ * и 500 выхода. Для флагмана на полном контексте будет в 2–3 раза дороже,
+ * поэтому число в меню — ориентир, а не обещание.
+ */
+export function chatMessageKopecks(
+  m: StudioModel,
+  inputTokens = 2000,
+  outputTokens = 500,
+): number {
+  const cost = modelCostFor(m);
+  if (!cost?.inputUsdPer1m || !cost.outputUsdPer1m) {
+    // Прайса нет — показываем старую цену в Y, переведённую в копейки.
+    return Math.max(1, Math.round(m.price_y * 200));
+  }
+  const usd =
+    (Math.max(0, inputTokens) / 1_000_000) * cost.inputUsdPer1m +
+    (Math.max(0, outputTokens) / 1_000_000) * cost.outputUsdPer1m;
+  return Math.max(1, Math.ceil(usd * KOPECKS_PER_USD));
+}
+
+/** Сколько типичных реплик этой модели влезает в остаток бюджета. */
+export function chatMessagesForBudget(kopecks: number, m: StudioModel): number {
+  if (!Number.isFinite(kopecks) || kopecks <= 0) return 0;
+  return Math.max(0, Math.floor(kopecks / chatMessageKopecks(m)));
+}
+
+/**
+ * Ориентир по дешёвой модели — для общего счётчика. 3 копейки за реплику:
+ * GLM Flash на роллплее с памятью (≈4K входа + 600 выхода). Раньше делили
+ * на 5 и показывали «≈10/70/200», хотя реально выходит 16/116/333.
+ */
+export const BASE_CHAT_KOPECKS = 3;
+
+export function baseChatMessages(kopecks: number): number {
+  if (!Number.isFinite(kopecks) || kopecks <= 0) return 0;
+  return Math.max(0, Math.floor(kopecks / BASE_CHAT_KOPECKS));
 }
 
 /** Модели чата (kind='chat') — для выпадающего выбора в чате и студии. */
@@ -165,19 +225,24 @@ export const AUDIO_KINDS: StudioKind[] = ['tts', 'music', 'sfx'];
 export async function estimateCostY(params: {
   modelKind: StudioKind;
   modelId: string;
+  /** Провайдер: api_id есть у нескольких провайдеров (Vibecode/Ofox). */
+  provider?: string;
   /** Тариф: сервер считает цену с его наценкой (пакетом — дешевле). */
   plan?: PlanId;
   duration?: string | number;
   aspectRatio?: string;
+  resolution?: string;
   characters?: number;
 }): Promise<number> {
   const out = await proxyPost({
     kind: 'estimate',
     modelKind: params.modelKind,
     modelId: params.modelId,
+    ...(params.provider ? { provider: params.provider } : {}),
     ...(params.plan ? { plan: params.plan } : {}),
     ...(params.duration !== undefined ? { duration: params.duration } : {}),
     ...(params.aspectRatio ? { aspectRatio: params.aspectRatio } : {}),
+    ...(params.resolution ? { resolution: params.resolution } : {}),
     ...(params.characters !== undefined ? { characters: params.characters } : {}),
   });
   const y = Number(out.y ?? 0);
@@ -191,7 +256,13 @@ export async function generateImageViaProxy(
   prompt: string,
   size: string,
 ): Promise<string> {
-  const out = await proxyPost({ kind: 'image', modelId: model.api_id, prompt, size });
+  const out = await proxyPost({
+    kind: 'image',
+    modelId: model.api_id,
+    provider: model.provider,
+    prompt,
+    size,
+  });
   const url = out.url;
   if (typeof url !== 'string' || !url) throw new Error('Провайдер не вернул картинку.');
   return url;
@@ -210,6 +281,7 @@ export async function generateImageEditViaProxy(
   const out = await proxyPost({
     kind: 'image-edit',
     modelId: model.api_id,
+    provider: model.provider,
     prompt,
     referenceUrl,
     ...(style ? { style } : {}),
@@ -225,7 +297,13 @@ export async function generateSpeechViaProxy(
   input: string,
   voice: string,
 ): Promise<string> {
-  const out = await proxyPost({ kind: 'tts', modelId: model.api_id, input, voice });
+  const out = await proxyPost({
+    kind: 'tts',
+    modelId: model.api_id,
+    provider: model.provider,
+    input,
+    voice,
+  });
   const audio = out.audio;
   if (typeof audio !== 'string' || !audio) throw new Error('Провайдер не вернул аудио.');
   return audio;
@@ -237,7 +315,13 @@ export async function generateVideoViaProxy(
   prompt: string,
   opts: { duration?: string; aspectRatio?: string; referenceUrl?: string } = {},
 ): Promise<string> {
-  const out = await proxyPost({ kind: 'video', modelId: model.api_id, prompt, ...opts });
+  const out = await proxyPost({
+    kind: 'video',
+    modelId: model.api_id,
+    provider: model.provider,
+    prompt,
+    ...opts,
+  });
   const url = out.url;
   if (typeof url !== 'string' || !url) throw new Error('Провайдер не вернул видео.');
   return url;
@@ -252,6 +336,7 @@ export async function generateAudioViaProxy(
   const out = await proxyPost({
     kind: model.kind,
     modelId: model.api_id,
+    provider: model.provider,
     prompt,
     ...(duration ? { duration } : {}),
   });

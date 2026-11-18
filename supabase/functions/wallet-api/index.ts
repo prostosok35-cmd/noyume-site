@@ -1,8 +1,8 @@
 import { createClient } from "npm:@supabase/supabase-js@2.57.4";
 
 /**
- * wallet-api — единственный путь к серверному кошельку Y и недельному
- * Y-бюджету чата.
+ * wallet-api — единственный путь к серверному кошельку Y и суточной
+ * квоте чата.
  *
  * Клиент не читает и не пишет user_wallets напрямую (RLS без политик), а
  * зовёт этот endpoint. Паспорт — x-device-key, как в ai-proxy и user_chats.
@@ -11,11 +11,11 @@ import { createClient } from "npm:@supabase/supabase-js@2.57.4";
  *
  * GET  → снимок кошелька.
  * POST → { action, ... }:
- *   claim · spend-chat (нулевая квитанция старого бандла)
+ *   claim · buy-chat · spend-chat (нулевая квитанция старого бандла)
  *   set-plan / reset — только с заголовком x-admin-password = ADMIN_PASSWORD.
  *
- * Покупка пакетов сообщений удалена: чат сверх недельного Y-бюджета списывает
- * Y по цене модели. Старый бандл получает 410 и предложение обновить страницу.
+ * buy-chat продаёт пак Y чата за Y генерации: оплата рублями ещё не
+ * подключена, поэтому пак — обмен внутри кошелька, а не касса.
  *
  * Платные генерации и возвраты сюда больше не ходят: их делает ai-proxy
  * сервисным ключом через wallet_spend_amount / wallet_refund. Клиентский
@@ -179,8 +179,8 @@ Deno.serve(async (req: Request) => {
       return jsonResponse(data as Record<string, unknown>);
     }
 
-    // claim/spend-chat создают кошелёк, если его ещё нет.
-    if (action === "claim" || action === "spend-chat") {
+    // claim/buy-chat/spend-chat создают кошелёк, если его ещё нет.
+    if (action === "claim" || action === "buy-chat" || action === "spend-chat") {
       const denied = await guardBootstrap();
       if (denied) return denied;
     }
@@ -219,14 +219,30 @@ Deno.serve(async (req: Request) => {
           snapshot,
         });
       }
-      case "buy-chat":
-        // Пакеты сообщений убраны: их единица не связана с токенами и на
-        // дорогих моделях продавалась ниже себестоимости. Старая вкладка
-        // получит понятный отказ, а не спишет Y за несуществующий товар.
-        return errorResponse(
-          "Пакеты сообщений больше не продаются: чат сверх недельного Y-бюджета списывается в Y по цене модели. Обнови страницу.",
-          410,
-        );
+      case "buy-chat": {
+        // Товар серверный и фиксированный: клиент присылает только id пака.
+        const pack = typeof body.pack === "string" ? body.pack : "";
+        if (!pack) return errorResponse("pack обязателен", 400);
+        const { data, error } = await admin.rpc("wallet_buy_chat", {
+          p_device: device,
+          p_pack: pack,
+        });
+        if (error) return errorResponse(error.message, 500);
+        const row = data as Record<string, unknown> | null;
+        if (!row || row.ok !== true) {
+          return jsonResponse(
+            {
+              ...(row ?? {}),
+              error:
+                row?.error === "insufficient_funds"
+                  ? "Не хватает Y генерации — докупи пак."
+                  : "Такого пака нет.",
+            },
+            row?.error === "insufficient_funds" ? 402 : 400,
+          );
+        }
+        return jsonResponse(row);
+      }
       default:
         return errorResponse("Неизвестное действие", 400);
     }
