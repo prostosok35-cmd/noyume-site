@@ -50,7 +50,7 @@ export const MAX_USER_FILE_BYTES = 20 * 1024 * 1024;
  */
 export async function uploadUserMedia(
   blob: Blob,
-  meta: { prompt?: string; modelLabel?: string; chargedY?: number; ttlDays?: number },
+  meta: { prompt?: string },
 ): Promise<UserFileRow> {
   if (blob.size > MAX_USER_FILE_BYTES) {
     throw new Error('Файл больше 20 МБ');
@@ -66,9 +66,7 @@ export async function uploadUserMedia(
     contentType: blob.type,
     dataBase64,
     prompt: meta.prompt ?? '',
-    modelLabel: meta.modelLabel ?? '',
-    chargedY: meta.chargedY ?? 0,
-    ttlDays: meta.ttlDays ?? 7,
+    // model_label/charged_y/ttlDays ставит сервер: клиент их не присылает.
   })) as UserFileRow;
 }
 

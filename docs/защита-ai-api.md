@@ -31,8 +31,8 @@ POST в `ai-proxy` больше не бесплатен.
 | Слой | Что делает | Где |
 |---|---|---|
 | Origin | платный POST без `Origin`/`Referer` (curl, скрипт) → **403** | `guardPaidCall` в `ai-proxy` |
-| Allowlist | при секрете `ALLOWED_ORIGINS` — только перечисленные домены; `localhost` разрешён всегда | `ALLOWED_ORIGINS` |
-| Паспорт устройства | обязательный `x-device-key` (тот же, что у чатов) → **400** без него | `x-device-key` |
+| Allowlist | только `https` и только свои домены `noyume.ru` / поддомены или перечисленные в `ALLOWED_ORIGINS`; `localhost` — только при `ALLOW_DEV_ORIGINS=1` | `ALLOWED_ORIGINS`, `ALLOW_DEV_ORIGINS` |
+| Паспорт устройства | обязательный `x-device-key` строгого формата `dk_…` (тот же, что у чатов) → **400** без него; клиент сам заменяет битый ключ | `x-device-key` |
 | Кошелёк | баланс Y, тариф и недельный Y-бюджет чата в БД; списание/возврат — только через RPC | таблицы `user_wallets`, `wallet_events`, `wallet_chat_spends` |
 | Оплата чата | `ai-proxy` списывает реплику до провайдера: Y-бюджет → старый пакет → Y; при 5xx/пустом ответе возвращает по квитанции | `wallet_spend_chat`, `wallet_refund_chat` |
 | Тариф модели | дорогие не-Grok модели (`tier = 'yume'`) → **403** `plan_required` до списания; Grok остаётся на Free | `ai_models.tier`, `ai-proxy` |
@@ -70,8 +70,9 @@ IP-лимит намеренно щедрый: за одним мобильны�
 запрос получил 429-логику отказа, счётчик не «уехал».
 
 Домен заморожен 10.11.2026: секрет `ALLOWED_ORIGINS = https://shop.noyume.ru`
-задан, чужие домены (включая apex `noyume.ru`) и curl получают 403, свой домен
-и localhost проходят.
+задан, чужие домены и curl получают 403. Свой домен и его поддомены проходят
+всегда; `localhost` — только если на проекте явно выставлен
+`ALLOW_DEV_ORIGINS=1` (для локальной разработки, на проде не нужен).
 
 Кошелёк: миграция `20261111223000_server_wallet.sql` применена к живому
 проекту, функция `wallet-api` задеплоена и проверена (welcome, пакет,
@@ -124,8 +125,9 @@ vibecode/venice выключены. Секреты `OFOX_API_KEY` и `PROBLEMBO_
    ALLOWED_ORIGINS = https://shop.noyume.ru
    ```
 
-   Без секрета вызовы принимаются с любой страницы (но всё равно в пределах
-   квот). С секретом — только со своих доменов и localhost.
+   Свои домены `noyume.ru` и поддомены проходят всегда; `ALLOWED_ORIGINS`
+   добавляет внешние домены. `localhost` разрешён только при
+   `ALLOW_DEV_ORIGINS=1` — это секрет для локальной разработки.
 
 ## Проверить, что работает
 
@@ -148,7 +150,7 @@ curl -i -X POST "$URL/functions/v1/ai-proxy" \
 
 # 2) с Origin, но без паспорта устройства — 400
 curl -i -X POST "$URL/functions/v1/ai-proxy" \
-  -H "Authorization: Bearer $ANON" -H "Origin: http://localhost:5173" \
+  -H "Authorization: Bearer $ANON" -H "Origin: https://shop.noyume.ru" \
   -H "Content-Type: application/json" \
   -d '{"modelId":"x","messages":[{"role":"user","content":"hi"}]}'
 ```

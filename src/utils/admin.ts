@@ -231,13 +231,43 @@ export interface AiUsageDevice {
   last_update: string;
 }
 
+export interface AiSpendModel {
+  kind: string;
+  model: string;
+  /** Завершённые запросы из ai_request_log. */
+  requests: number;
+  /** Себестоимость в рублях. */
+  costRub: number;
+  /** Сколько Y при этом списано с пользователей. */
+  chargedY: number;
+}
+
+export interface AiSpendSnapshot {
+  dayCostRub: number;
+  dayChargedY: number;
+  dayRequests: number;
+  byModel: AiSpendModel[];
+  byDay: Array<{ day: string; costRub: number }>;
+}
+
 export interface AiUsageSnapshot {
   day: string;
-  totals: { requests: number; devices: number; models: number; networks: number };
+  totals: {
+    requests: number;
+    /** Фактическая себестоимость за день, в рублях. */
+    costRub?: number;
+    /** Сколько Y списано с пользователей за день. */
+    chargedY?: number;
+    devices: number;
+    models: number;
+    networks: number;
+  };
   byKind: AiUsageSlice[];
   byModel: AiUsageSlice[];
   byDevice: AiUsageDevice[];
-  week: Array<{ day: string; requests: number }>;
+  week: Array<{ day: string; requests: number; costRub?: number }>;
+  /** Фактический расход из ai_request_log. */
+  spend: AiSpendSnapshot;
 }
 
 export interface ProductPreviewLink {

@@ -18,8 +18,8 @@
  *     Неиспользованный бюджет не переносится на завтра.
  *   • **Два кошелька.** Y генерации (`balance`) тратится только в студии.
  *     Y чата (`chat_balance`) покупается отдельно за Y генерации и не
- *     сгорает: 1 Y покрывает 200 копеек себестоимости одной реплики.
- *   • **Один ежедневный подарок**: 1 бесплатная картинка в 1K + 1/2/3 Y
+ *     сгорает: 1 Y покрывает 100 копеек себестоимости одной реплики.
+ *   • **Один ежедневный подарок**: 1 бесплатная картинка в 1K + 1 Y
  *     чата и стрик. Кнопка одна, дата одна. Дневной токенный бюджет чата
  *     обновляется сам — это не часть подарка, а лимит тарифа.
  *     Заработанные Y генерации копятся до потолка тарифа (15/25/40);
@@ -131,7 +131,7 @@ export function marginRatio(priceY: number, costUsd: number): number | null {
 
 /** Единый бонус новичку: Y генерации и Y чата. */
 export const WELCOME_BONUS_Y = 10;
-export const WELCOME_BONUS_CHAT_Y = 20;
+export const WELCOME_BONUS_CHAT_Y = 7;
 
 export type PlanId = 'free' | 'yume' | 'pro';
 
@@ -194,7 +194,7 @@ export const PLANS: Record<PlanId, Plan> = {
   },
   yume: {
     id: 'yume',
-    prices: { week: 39, month: 149 },
+    prices: { week: 39, month: 150 },
     // 2 Y генерации в день по кнопке; чат — 3,5 ₽ себестоимости в день.
     // Это ~70 дешёвых реплик или 2–3 флагманских, а не 49 разом.
     weeklyY: 14,
@@ -279,10 +279,29 @@ export const CHAT_MESSAGE_COST_Y = 1;
  * токенному бюджету, а не сам бюджет — иначе Free получал бы больше, чем
  * стоит подписка. Числа продублированы в SQL `wallet_claim`.
  */
-export const CHAT_GIFT_Y: Record<PlanId, number> = { free: 1, yume: 2, pro: 3 };
+export const CHAT_GIFT_Y: Record<PlanId, number> = { free: 1, yume: 1, pro: 1 };
 
 export function chatGiftY(plan: PlanId): number {
   return CHAT_GIFT_Y[plan] ?? CHAT_GIFT_Y.free;
+}
+
+/**
+ * Деньги Y с копейками: 0 → «0.00», 34.5 → «34.50». Y привязан к рублю,
+ * поэтому все балансы показываем с двумя знаками, а не целыми.
+ */
+export function formatY(value: number): string {
+  const n = Number(value);
+  return (Number.isFinite(n) ? Math.round(n * 100) / 100 : 0).toFixed(2);
+}
+
+/**
+ * Сумма для бюджета/лимита: целые Y без «.00», а копейки — двумя знаками.
+ * 1000 копеек → «10 Y», 350 копеек → «3.50 Y», 50 копеек → «0.50 Y».
+ */
+export function formatYBudget(value: number): string {
+  const n = Number(value);
+  const rounded = Number.isFinite(n) ? Math.round(n * 100) / 100 : 0;
+  return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(2);
 }
 
 /** Пак Y чата: сколько Y чата даёт и сколько Y генерации стоит. */

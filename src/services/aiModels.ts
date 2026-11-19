@@ -48,12 +48,14 @@ export interface StudioModel {
   price_y: number;
   price_unit: 'message' | 'image' | 'edit' | 'voice-200-chars' | 'video-quote' | 'audio-quote' | 'music-gen';
   active: boolean;
-  inactive_reason: string | null;
+  /** Только для админки: публичный каталог эту колонку не отдаёт. */
+  inactive_reason?: string | null;
   tags: string[];
   /** Фон-проверка провайдера (ai-health): зелёный/красный статус. */
   health_status: HealthStatus;
   health_checked_at: string | null;
-  health_error: string | null;
+  /** Только для админки: публичный каталог эту колонку не отдаёт. */
+  health_error?: string | null;
 }
 
 /** Что видно пользователю: активные модели; 18+ — только при режиме 18+. */
@@ -120,9 +122,13 @@ export async function fetchStudioModels(): Promise<StudioModel[]> {
   if (!SUPABASE_URL || !SUPABASE_ANON_KEY) {
     throw new Error('Supabase не подключён — нужен .env с VITE_SUPABASE_URL.');
   }
+  // Явный список: анониму выданы гранты только на эти колонки. Без него
+  // `select('*')` упирается в права и валит весь каталог.
   const { data, error } = await supabaseClient
     .from('ai_models')
-    .select('*')
+    .select(
+      'id, kind, provider, api_id, display_label, rating, tier, price_y, price_unit, active, tags, sort_order, health_status, health_checked_at',
+    )
     .order('sort_order', { ascending: true });
   if (error) throw new Error(error.message);
   return (data ?? []) as StudioModel[];

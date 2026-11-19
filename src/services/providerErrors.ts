@@ -8,6 +8,9 @@
 /** Сбой, который стоит один раз молча повторить (транзиентный сети/провайдера). */
 export function isTransientError(message: string): boolean {
   return (/Provider error (429|5\d\d)/.test(message) ||
+    // Пустой ответ часто транзиентный: reasoning-модель один раз не успела
+    // вернуть текст. Повторяем один раз, как сетевой сбой.
+    /пустой ответ|empty response/i.test(message) ||
     /Прокси недоступен|network|aborted|timeout|error sending request|http2 error|stream error|refused stream|connection reset|econnreset/i.test(
       message,
     ));

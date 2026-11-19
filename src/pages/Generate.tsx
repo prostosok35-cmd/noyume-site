@@ -36,7 +36,7 @@ import { addGeneration } from '@/data/generations';
 import { providerErrorMessage } from '@/services/providerErrors';
 import { uploadUserMedia } from '@/services/userFiles';
 import { loadWithQuietRetry } from '@/services/silentRetry';
-import { PLANS, discountPercent, isModelAllowed } from '@/constants/economy';
+import { PLANS, discountPercent, formatY, isModelAllowed } from '@/constants/economy';
 
 /**
  * Студия: слева — инструменты и панель провайдеров (Venice AI, VibeCode…),
@@ -260,8 +260,6 @@ export default function Generate() {
         if (!r.ok) throw new Error(`не удалось скачать результат (${r.status})`);
         const file = await uploadUserMedia(await r.blob(), {
           prompt: prompt.trim(),
-          modelLabel: studioModelLabel(model),
-          chargedY: effectivePrice ?? 0,
         });
         setSavedState({ status: 'saved', fileId: file.id });
       } catch (e2) {
@@ -313,7 +311,7 @@ export default function Generate() {
             title={t.yume.genBalanceTitle}
             className="rounded-xl border border-yume-400/25 bg-yume-500/10 px-3 py-2 text-xs font-semibold text-yume-100"
           >
-            ◆ {balance} Y
+            ◆ {formatY(balance)} Y
           </span>
         </div>
       </div>
@@ -526,7 +524,7 @@ export default function Generate() {
                 </span>
               </div>
               <p className="text-[11px] text-graphite-500 mt-1">
-                {t.gen.balance}: {balance} Y
+                {t.gen.balance}: {formatY(balance)} Y
                 {planInfo.discount > 0 && priceY !== null && (
                   <> · {t.gen.discountNote(discountPercent(plan))}</>
                 )}

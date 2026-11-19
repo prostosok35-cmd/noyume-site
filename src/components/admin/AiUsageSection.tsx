@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Activity, RefreshCw, Cpu, MonitorSmartphone, Network, CalendarDays } from 'lucide-react';
+import { Activity, RefreshCw, Cpu, MonitorSmartphone, Network, CalendarDays, Coins } from 'lucide-react';
 import { adminApi, type AiUsageSnapshot } from '@/utils/admin';
 import { LoadingSpinner, ErrorDisplay, EmptyState } from '@/components/admin/RecordModal';
 
@@ -20,6 +20,7 @@ const KIND_LABEL: Record<string, string> = {
   tts: 'озвучка',
   music: 'музыка',
   sfx: 'звуки',
+  compact: 'сжатие памяти',
 };
 
 function todayUtc(): string {
@@ -37,6 +38,16 @@ function fmtDayLong(iso: string): string {
   const [y, m, d] = iso.split('-');
   if (!y || !m || !d) return iso;
   return `${Number(d)} ${MONTHS[Number(m) - 1] ?? m} ${y}`;
+}
+
+/** Деньги показываем в рублях с копейками: реплика стоит 1–5 копеек. */
+const RUB = new Intl.NumberFormat('ru-RU', {
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
+
+function fmtRub(value: number | undefined): string {
+  return `${RUB.format(Math.max(0, value ?? 0))} ₽`;
 }
 
 /** Ключ устройства — случайная строка; целиком нужен только для сверки, в UI хватает хвоста. */
@@ -72,14 +83,40 @@ export default function AiUsageSection() {
     () => Math.max(1, ...(snapshot?.week ?? []).map((w) => w.requests)),
     [snapshot],
   );
+  const weekCost = useMemo(
+    () => (snapshot?.week ?? []).reduce((sum, w) => sum + (w.costRub ?? 0), 0),
+    [snapshot],
+  );
   const share = (n: number) =>
     snapshot && snapshot.totals.requests > 0 ? Math.round((n / snapshot.totals.requests) * 100) : 0;
 
-  const kpis = [
-    { label: 'Вызовов', value: snapshot?.totals.requests ?? 0, icon: Activity },
-    { label: 'Устройств', value: snapshot?.totals.devices ?? 0, icon: MonitorSmartphone },
-    { label: 'Моделей', value: snapshot?.totals.models ?? 0, icon: Cpu },
-    { label: 'Сетей (IP)', value: snapshot?.totals.networks ?? 0, icon: Network },
+  const kpis: Array<{ label: string; value: string; hint?: string; icon: typeof Activity }> = [
+    {
+      label: 'Потрачено',
+      value: fmtRub(snapshot?.totals.costRub),
+      hint: 'себестоимость провайдеров',
+      icon: Coins,
+    },
+    {
+      label: 'Вызовов',
+      value: (snapshot?.totals.requests ?? 0).toLocaleString('ru-RU'),
+      icon: Activity,
+    },
+    {
+      label: 'Устройств',
+      value: (snapshot?.totals.devices ?? 0).toLocaleString('ru-RU'),
+      icon: MonitorSmartphone,
+    },
+    {
+      label: 'Моделей',
+      value: (snapshot?.totals.models ?? 0).toLocaleString('ru-RU'),
+      icon: Cpu,
+    },
+    {
+      label: 'Сетей (IP)',
+      value: (snapshot?.totals.networks ?? 0).toLocaleString('ru-RU'),
+      icon: Network,
+    },
   ];
 
   return (
@@ -91,8 +128,9 @@ export default function AiUsageSection() {
             Расход AI
           </h2>
           <p className="text-sm text-graphite-400 max-w-2xl">
-            Принятые прокси платные вызовы: по моделям, устройствам и видам генерации. Сутки считаются
-            по UTC — как в таблице <code className="text-graphite-300">ai_usage</code>.
+            Принятые прокси платные вызовы и их фактическая себестоимость: по моделям, устройствам и
+            видам генерации. Вызовы считает <code className="text-graphite-300">ai_usage</code>, а
+            потраченные рубли — <code className="text-graphite-300">ai_request_log</code>. Сутки по UTC.
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -125,7 +163,7 @@ export default function AiUsageSection() {
         <EmptyState message="Данных нет." />
       ) : (
         <>
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
+          <div className="grid grid-cols-2 lg:grid-cols-5 gap-2">
             {kpis.map((k) => {
               const Icon = k.icon;
               return (
@@ -133,9 +171,10 @@ export default function AiUsageSection() {
                   <div className="flex items-center gap-2 text-graphite-500 text-[11px] uppercase tracking-wider font-bold">
                     <Icon size={13} /> {k.label}
                   </div>
-                  <div className="mt-1 font-display text-2xl font-bold text-white">
-                    {k.value.toLocaleString('ru-RU')}
+                  <div className="mt-1 font-display text-2xl font-bold text-white tabular-nums">
+                    {k.value}
                   </div>
+                  {k.hint && <div className="text-[10px] text-graphite-500 mt-0.5">{k.hint}</div>}
                 </div>
               );
             })}
@@ -146,6 +185,8 @@ export default function AiUsageSection() {
               <h3 className="text-sm font-semibold text-white">Последние 7 дней</h3>
               <span className="text-xs text-graphite-500">
                 {fmtDayLong(snapshot.week[0]?.day ?? snapshot.day)} — {fmtDayLong(snapshot.day)}
+                {' · '}
+                <span className="text-amber-200">{fmtRub(weekCost)}</span>
               </span>
             </div>
             <div className="flex items-end gap-2 h-24">
@@ -153,7 +194,7 @@ export default function AiUsageSection() {
                 <div key={w.day} className="flex-1 flex flex-col items-center gap-1 min-w-0">
                   <span className="text-[10px] text-graphite-400 tabular-nums">{w.requests}</span>
                   <div
-                    title={`${fmtDayLong(w.day)}: ${w.requests} вызовов`}
+                    title={`${fmtDayLong(w.day)}: ${w.requests} вызовов · ${fmtRub(w.costRub)}`}
                     className={`w-full rounded-t-md ${
                       w.day === snapshot.day ? 'bg-yume-400/80' : 'bg-yume-500/30'
                     }`}
@@ -169,6 +210,55 @@ export default function AiUsageSection() {
                 </div>
               ))}
             </div>
+          </div>
+
+          <div className="rounded-xl bg-graphite-950/40 border border-white/5 p-4">
+            <div className="flex flex-wrap items-baseline justify-between gap-2 mb-1">
+              <h3 className="text-sm font-semibold text-white">Куда ушли деньги</h3>
+              <span className="text-xs text-graphite-500">
+                {snapshot.spend.dayRequests.toLocaleString('ru-RU')} запросов ·{' '}
+                <span className="text-amber-200">{fmtRub(snapshot.spend.dayCostRub)}</span>
+              </span>
+            </div>
+            <p className="text-[11px] text-graphite-500 mb-3">
+              Себестоимость у провайдеров из <code className="text-graphite-300">ai_request_log</code>.
+              Сюда входит и бесплатное для пользователя сжатие памяти, поэтому сумма может быть
+              чуть выше расхода по тарифам.
+            </p>
+            {snapshot.spend.byModel.length === 0 ? (
+              <p className="text-sm text-graphite-500">За этот день записей о расходе нет.</p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="text-left text-[11px] uppercase tracking-wider text-graphite-500">
+                      <th className="pb-2 font-bold">Модель</th>
+                      <th className="pb-2 font-bold">Вид</th>
+                      <th className="pb-2 font-bold text-right">Запросы</th>
+                      <th className="pb-2 font-bold text-right">Расход</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {snapshot.spend.byModel.map((m) => (
+                      <tr key={`${m.kind}-${m.model}`} className="border-t border-white/5">
+                        <td className="py-2 pr-3 text-graphite-200 font-mono text-xs">
+                          {m.model || '—'}
+                        </td>
+                        <td className="py-2 pr-3 text-graphite-400 text-xs whitespace-nowrap">
+                          {KIND_LABEL[m.kind] ?? m.kind}
+                        </td>
+                        <td className="py-2 pr-3 text-white tabular-nums text-right">
+                          {m.requests.toLocaleString('ru-RU')}
+                        </td>
+                        <td className="py-2 text-amber-200 tabular-nums text-right whitespace-nowrap">
+                          {fmtRub(m.costRub)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
 
           {snapshot.totals.requests === 0 ? (

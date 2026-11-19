@@ -19,6 +19,7 @@ import {
   PLANS,
   PLAN_ORDER,
   dailyChatKopecks,
+  formatY,
   planPriceY,
   type PlanId,
   type PlanPeriod,
@@ -263,7 +264,7 @@ export default function Subscription() {
               {t.subscriptions.chatYBalance(chatBalance)}
             </span>
             <span className="rounded-full border border-yume-400/25 bg-yume-500/10 px-3 py-1.5 text-yume-100">
-              ◆ {balance} Y
+              ◆ {formatY(balance)} Y
             </span>
           </div>
           <div className="grid sm:grid-cols-3 gap-4">

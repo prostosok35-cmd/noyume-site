@@ -29,7 +29,7 @@ const corsHeaders = {
   "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
 };
 
-const DEVICE_KEY_RE = /^[A-Za-z0-9_-]{8,128}$/;
+const DEVICE_KEY_RE = /^dk_[A-Za-z0-9_-]{8,120}$/;
 
 function jsonResponse(body: Record<string, unknown>, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -57,21 +57,40 @@ function hostOf(value: string): string | null {
   }
 }
 
-/** Тот же барьер, что у ai-proxy: только браузерная страница сайта. */
+const OWN_DOMAIN = "noyume.ru";
+const DEV_ORIGINS_ENABLED = Deno.env.get("ALLOW_DEV_ORIGINS") === "1";
+
+function isLocalHost(hostname: string): boolean {
+  return hostname === "localhost" || hostname === "127.0.0.1" || hostname === "0.0.0.0";
+}
+
+function isOwnHost(hostname: string): boolean {
+  return hostname === OWN_DOMAIN || hostname.endsWith(`.${OWN_DOMAIN}`);
+}
+
+/**
+ * Тот же барьер, что у ai-proxy: только https-страница своего домена
+ * (или ALLOWED_ORIGINS). Localhost — только при ALLOW_DEV_ORIGINS=1.
+ */
 function calledFromSite(req: Request): boolean {
   const origin = req.headers.get("origin") ?? "";
   const referer = req.headers.get("referer") ?? "";
   const target = origin || referer;
   if (!target) return false;
-  const host = hostOf(target);
-  if (!host) return false;
-  const hostname = host.split(":")[0];
-  if (hostname === "localhost" || hostname === "127.0.0.1" || hostname === "0.0.0.0") return true;
+  let url: URL;
+  try {
+    url = new URL(target);
+  } catch {
+    return false;
+  }
+  const hostname = url.hostname.toLowerCase();
+  if (isLocalHost(hostname)) return DEV_ORIGINS_ENABLED;
+  if (url.protocol !== "https:") return false;
+  if (isOwnHost(hostname)) return true;
   const allow = allowedOrigins();
-  if (allow.length === 0) return true;
   return allow.some((entry) => {
     const entryHost = hostOf(entry) ?? entry.toLowerCase();
-    return entryHost === host || entryHost === hostname;
+    return entryHost === url.host.toLowerCase();
   });
 }
 
@@ -161,6 +180,17 @@ Deno.serve(async (req: Request) => {
 
     const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
     const action = typeof body.action === "string" ? body.action : "";
+
+    // Возрастной флаг устройства: клиент зовёт после явного подтверждения
+    // 18+. Без него ai-proxy не пустит adult-модели.
+    if (action === "adult-set") {
+      const { data, error } = await admin.rpc("wallet_adult_set", {
+        p_device: device,
+        p_ok: body.adult === true,
+      });
+      if (error) return errorResponse(error.message, 500);
+      return jsonResponse({ ok: true, adultOk: data === true });
+    }
 
     // Тариф и сброс меняют лимиты, поэтому только админ.
     if (action === "set-plan" || action === "reset") {

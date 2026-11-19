@@ -17,6 +17,7 @@ import {
   createFreeConversation,
   deleteConversation,
   getActiveFreeKey,
+  historyAfterSummary,
   listConversations,
   listConversationsRemote,
   loadConversation,
@@ -246,7 +247,7 @@ export default function FreeChat() {
       // Старая часть диалога уже сжата — отправляем память + последние
       // реплики, чтобы не оплачивать всю историю на каждом ходу.
       const stored = convKey ? loadConversation(convKey) : null;
-      const historyToSend = stored?.summary ? next.slice(-12) : next;
+      const historyToSend = historyAfterSummary(next, stored?.summaryUpTo);
       // Прокси ищет модель по api_id провайдера — UUID строки он не знает
       // и отвечал 403 «Model is not allowed».
       const answer = await chatCompletion(

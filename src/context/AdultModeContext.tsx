@@ -6,6 +6,7 @@
 
 import { createContext, useCallback, useContext, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
+import { walletAction } from '@/services/wallet';
 
 const LS_ADULT = 'yume:adult-mode';
 const LS_GATE = 'yume:age-gate';
@@ -35,12 +36,16 @@ export function AdultModeProvider({ children }: { children: ReactNode }) {
     // сразу после включения. Явное подтверждение возраста перезаписывает выбор.
     window.localStorage.setItem(LS_GATE, 'adult');
     setAdult(true);
+    // Серверный флаг: ai-proxy проверяет его перед adult-моделями.
+    // Локальный переключатель сам по себе больше ничего не открывает.
+    void walletAction('adult-set', { adult: true }).catch(() => {});
   }, []);
 
   const disable = useCallback((): void => {
     window.localStorage.removeItem(LS_ADULT);
     window.localStorage.setItem(LS_GATE, 'minor');
     setAdult(false);
+    void walletAction('adult-set', { adult: false }).catch(() => {});
   }, []);
 
   const value = useMemo(() => ({ adult, enable, disable }), [adult, enable, disable]);

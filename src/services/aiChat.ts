@@ -176,10 +176,10 @@ export async function chatCompletion(
   if (!url) throw new Error('AI ещё не подключён — нужен Supabase-проект.');
 
   let res: Response;
-  // Сервер сам отпускает провайдера через 45 секунд; здесь страховка на
+  // Сервер сам отпускает провайдера через 75 секунд; здесь страховка на
   // случай, если запрос завис в сети или функция не ответила вовсе.
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 75_000);
+  const timer = setTimeout(() => controller.abort(), 100_000);
   try {
     res = await fetch(url, {
       method: 'POST',
@@ -193,16 +193,17 @@ export async function chatCompletion(
         characterId: opts.characterId,
         systemId: opts.systemId,
         summary: opts.summary,
-        // 900 токенов — длинная ролевая реплика без обрыва на полуслове.
-        // Сервер всё равно клампит до 1200 и резервирует по этой цифре.
-        maxTokens: opts.maxTokens ?? 900,
+        // 1800 токенов — запас для reasoning-моделей: иначе размышления
+        // съедают весь лимит, а текстовый ответ приходит пустым.
+        // Сервер клампит до 3000 и резервирует по этой цифре.
+        maxTokens: opts.maxTokens ?? 1800,
         temperature: opts.temperature ?? 0.9,
       }),
       signal: controller.signal,
     });
   } catch (e) {
     if (e instanceof Error && e.name === 'AbortError') {
-      throw new Error('Модель не ответила за 75 секунд — попробуй ещё раз или выбери другую.');
+      throw new Error('Модель не ответила за 100 секунд — попробуй ещё раз или выбери другую.');
     }
     throw new Error('Прокси недоступен: сеть или CORS.');
   } finally {
@@ -272,30 +273,59 @@ async function compactHistory(
   }
 }
 
-const COMPACT_AFTER = 24;
-const COMPACT_KEEP = 8;
-const COMPACT_EVERY = 12;
+/** Порог в символах, а не в сообщениях: одна длинная реплика весит больше
+ * десяти коротких, а сервер режет запрос по символам. Держим запас под
+ * системный промпт и память, чтобы сервер не обрезал историю молча. */
+const COMPACT_TRIGGER_CHARS = 36000;
+const COMPACT_KEEP_CHARS = 18000;
+/** Запасной порог по числу реплик: не даём серверу молча срезать начало.
+ * Сервер держит 160 реплик, поэтому сжатие успевает начаться раньше. */
+const COMPACT_AFTER = 80;
+const COMPACT_KEEP = 30;
 const compacting = new Set<string>();
+
+function totalChars(messages: StoredChat['messages']): number {
+  return messages.reduce((sum, m) => sum + m.content.length, 0);
+}
+
+/** Хвост истории в пределах бюджета символов — он остаётся дословным. */
+function keepTail(messages: StoredChat['messages'], budget: number): number {
+  let chars = 0;
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    chars += messages[i].content.length;
+    if (chars > budget) return messages.length - 1 - i;
+  }
+  return messages.length;
+}
 
 /** Fire-and-forget: сжать старую часть диалога, если пришло время. */
 export function maybeCompactConversation(
   convKey: string,
   allMessages: StoredChat['messages'],
 ): void {
-  if (!convKey || allMessages.length < COMPACT_AFTER || compacting.has(convKey)) return;
+  if (!convKey || compacting.has(convKey)) return;
   const stored = loadConversation(convKey);
   const upToIndex = stored.summaryUpTo
     ? allMessages.findIndex((m) => m.id === stored.summaryUpTo)
     : -1;
-  const sinceSummary = allMessages.length - (upToIndex + 1);
-  if (stored.summary && sinceSummary < COMPACT_EVERY) return;
+  const unsummarized = upToIndex >= 0 ? allMessages.slice(upToIndex + 1) : allMessages;
+  // Сжимаем по весу, а не только по количеству: короткие реплики могут
+  // копиться долго, а длинные переполняют запрос за пару ходов. Счётчик —
+  // только страховка перед серверным лимитом в 160 реплик.
+  const byChars = totalChars(unsummarized) > COMPACT_TRIGGER_CHARS;
+  const byCount = unsummarized.length >= COMPACT_AFTER;
+  if (!byChars && !byCount) return;
 
   // Сжимаем только то, что ещё не вошло в память. Иначе каждый следующий
   // summary получал бы уже сжатые реплики заново: дороже и с риском
   // потерять факты при пересказе пересказа.
-  const unsummarized = upToIndex >= 0 ? allMessages.slice(upToIndex + 1) : allMessages;
-  const older = unsummarized.slice(0, -COMPACT_KEEP);
-  if (older.length < 8) return;
+  const keepCount = byChars
+    ? keepTail(unsummarized, COMPACT_KEEP_CHARS)
+    : Math.min(COMPACT_KEEP, unsummarized.length);
+  const older = unsummarized.slice(0, unsummarized.length - keepCount);
+  // По весу хватает и двух больших реплик: иначе одна из них молча
+  // вылетит на серверной обрезке. По количеству ждём хотя бы восемь.
+  if (older.length < (byChars ? 2 : 8)) return;
   compacting.add(convKey);
   void (async () => {
     try {
@@ -324,6 +354,19 @@ export function setChatModel(modelId: string): void {
 }
 
 // --- Персист диалогов (единый ключ «очистить чаты» в Настройках) ---
+
+/**
+ * Реплики, которые ещё не вошли в память. После сжатия отправляем не
+ * «последние 12», а всё начиная с summaryUpTo: иначе середина диалога
+ * пропадала, и модель не находила факты из недавних сцен.
+ */
+export function historyAfterSummary<
+  T extends { id: string; role: 'user' | 'assistant'; content: string },
+>(all: T[], summaryUpTo?: string): T[] {
+  if (!summaryUpTo) return all;
+  const index = all.findIndex((m) => m.id === summaryUpTo);
+  return index >= 0 ? all.slice(index + 1) : all;
+}
 
 export interface StoredChat {
   messages: { id: string; role: 'user' | 'assistant'; content: string; at: string }[];

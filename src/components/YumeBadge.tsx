@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { MessageCircle } from 'lucide-react';
 import { useYume } from '@/context/YumeContext';
 import { useLang } from '@/context/LanguageContext';
+import { formatY } from '@/constants/economy';
 import YumePanel from './YumePanel';
 
 /** Бейдж баланса (ТЗ Т-1). Клик открывает вкладку токенов (бонус/история).
@@ -22,7 +23,7 @@ export default function YumeBadge() {
         <span className="text-yume-400" aria-hidden>
           ◆
         </span>
-        <span>{balance}</span>
+        <span>{formatY(balance)}</span>
         <span className="hidden text-graphite-500 sm:inline" aria-hidden>
           ·
         </span>

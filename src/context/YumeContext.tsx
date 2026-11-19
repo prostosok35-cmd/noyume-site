@@ -157,6 +157,12 @@ function nonNeg(value: unknown): number {
   return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
 }
 
+/** Деньги с копейками: не режем дробную часть, как у целых Y. */
+function money(value: unknown): number {
+  const n = Number(value);
+  return Number.isFinite(n) && n > 0 ? Math.round(n * 100) / 100 : 0;
+}
+
 /** Кэш последнего снимка — только для первого рендера, не для трат. */
 function readCache(): WalletSnapshot | null {
   try {
@@ -280,7 +286,7 @@ export function YumeProvider({ children }: { children: ReactNode }) {
     const earnedY = nonNeg(snapshot?.earned);
     const earnedYCap = PLANS[plan]?.earnedYCap ?? 0;
     const balance = nonNeg(snapshot?.balance);
-    const chatBalance = nonNeg(snapshot?.chatBalance ?? snapshot?.chat?.balance);
+    const chatBalance = money(snapshot?.chatBalance ?? snapshot?.chat?.balance);
     return {
       freeLeft: dayLeft,
       freeTotal: dayTotal,

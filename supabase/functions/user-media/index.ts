@@ -25,7 +25,7 @@ const corsHeaders = {
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
 
-const DEVICE_KEY_RE = /^[A-Za-z0-9_-]{8,128}$/;
+const DEVICE_KEY_RE = /^dk_[A-Za-z0-9_-]{8,120}$/;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const ALLOWED_TYPES = new Set([
   "image/png",
@@ -73,21 +73,35 @@ function hostOf(value: string): string | null {
   }
 }
 
+const OWN_DOMAIN = "noyume.ru";
+const DEV_ORIGINS_ENABLED = Deno.env.get("ALLOW_DEV_ORIGINS") === "1";
+
+function isLocalHost(hostname: string): boolean {
+  return hostname === "localhost" || hostname === "127.0.0.1" || hostname === "0.0.0.0";
+}
+
+function isOwnHost(hostname: string): boolean {
+  return hostname === OWN_DOMAIN || hostname.endsWith(`.${OWN_DOMAIN}`);
+}
+
+/** Только https-страница своего домена (или ALLOWED_ORIGINS). */
 function calledFromSite(req: Request): boolean {
   const source = req.headers.get("origin") ?? req.headers.get("referer") ?? "";
   if (!source) return false;
-  const host = hostOf(source);
-  if (!host) return false;
-  const hostname = host.split(":")[0];
-  if (hostname === "localhost" || hostname === "127.0.0.1" || hostname === "0.0.0.0") {
-    return true;
+  let url: URL;
+  try {
+    url = new URL(source);
+  } catch {
+    return false;
   }
+  const hostname = url.hostname.toLowerCase();
+  if (isLocalHost(hostname)) return DEV_ORIGINS_ENABLED;
+  if (url.protocol !== "https:") return false;
+  if (isOwnHost(hostname)) return true;
   const allow = allowedOrigins();
-  if (allow.length === 0) return true;
-  if (allow.includes("*")) return true;
   return allow.some((entry) => {
     const entryHost = hostOf(entry) ?? entry.toLowerCase();
-    return entryHost === host || entryHost === hostname;
+    return entryHost === url.host.toLowerCase();
   });
 }
 
@@ -128,6 +142,41 @@ function decodeBase64(input: string): Uint8Array {
   const bytes = new Uint8Array(binary.length);
   for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
   return bytes;
+}
+
+function asciiAt(bytes: Uint8Array, start: number, end: number): string {
+  let out = "";
+  for (let i = start; i < end && i < bytes.length; i++) out += String.fromCharCode(bytes[i]);
+  return out;
+}
+
+/**
+ * Реальный тип по сигнатуре файла. contentType приходит от клиента и легко
+ * подделывается: без этой проверки в R2 можно положить HTML/скрипт под
+ * именем .png и потом отдать его как картинку.
+ */
+function sniffMime(bytes: Uint8Array): string | null {
+  if (bytes.length >= 8 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e
+    && bytes[3] === 0x47 && bytes[4] === 0x0d && bytes[5] === 0x0a && bytes[6] === 0x1a
+    && bytes[7] === 0x0a) return "image/png";
+  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+    return "image/jpeg";
+  }
+  if (bytes.length >= 6) {
+    const head = asciiAt(bytes, 0, 6);
+    if (head === "GIF87a" || head === "GIF89a") return "image/gif";
+  }
+  if (bytes.length >= 12 && asciiAt(bytes, 0, 4) === "RIFF") {
+    const tag = asciiAt(bytes, 8, 12);
+    if (tag === "WEBP") return "image/webp";
+    if (tag === "WAVE") return "audio/wav";
+  }
+  if (bytes.length >= 8 && asciiAt(bytes, 4, 8) === "ftyp") return "video/mp4";
+  if (bytes.length >= 3 && asciiAt(bytes, 0, 3) === "ID3") return "audio/mpeg";
+  if (bytes.length >= 2 && bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0) {
+    return "audio/mpeg";
+  }
+  return null;
 }
 
 Deno.serve(async (req: Request) => {
@@ -212,6 +261,10 @@ Deno.serve(async (req: Request) => {
     if (bytes.byteLength > MAX_BYTES) {
       return errorResponse("Файл больше 20 МБ", 400);
     }
+    const actualType = sniffMime(bytes);
+    if (!actualType || actualType !== contentType) {
+      return errorResponse("Содержимое файла не совпадает с contentType", 400);
+    }
 
     const ip = clientIp(req);
     const since = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
@@ -269,10 +322,9 @@ Deno.serve(async (req: Request) => {
       return errorResponse("Дневной лимит сервиса исчерпан. Попробуй позже.", 429);
     }
 
-    const ttl = Number.isFinite(Number(body.ttlDays)) && Number(body.ttlDays) > 0
-      && Number(body.ttlDays) <= 90
-      ? Number(body.ttlDays)
-      : 7;
+    // TTL задаёт сервер, а не клиент: иначе файл можно оставить навсегда.
+    // 7 дней совпадают с cron-очисткой и текстом в интерфейсе.
+    const ttl = 7;
     const path = `user-uploads/${device.slice(0, 36)}/${Date.now()}-${
       Math.random().toString(36).slice(2, 8)
     }${extOf(contentType)}`;
@@ -294,11 +346,11 @@ Deno.serve(async (req: Request) => {
         mime_type: contentType,
         size_bytes: bytes.byteLength,
         prompt: typeof body.prompt === "string" ? body.prompt.slice(0, 500) : "",
-        model_label:
-          typeof body.modelLabel === "string" ? body.modelLabel.slice(0, 120) : "",
-        charged_y: Number.isFinite(Number(body.chargedY))
-          ? Math.max(0, Math.floor(Number(body.chargedY)))
-          : 0,
+        // Метаданные генерации клиент подделать не должен: это временный
+        // пользовательский файл, а не квитанция об оплате. Списание уже
+        // учтено в ai_request_log/wallet_* в момент генерации.
+        model_label: "",
+        charged_y: 0,
         expires_at: expiresAt,
       })
       .select(SAFE_COLUMNS)

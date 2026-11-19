@@ -5,6 +5,7 @@ import { useLang, type Lang } from '@/context/LanguageContext';
 import { useYume } from '@/context/YumeContext';
 import { useAdultMode } from '@/context/AdultModeContext';
 import { clearGenerations } from '@/data/generations';
+import { formatY } from '@/constants/economy';
 import AgeConfirmModal from '@/components/AgeConfirmModal';
 
 const LS_CHAT = 'yume:chat';
@@ -168,20 +169,17 @@ export default function Settings() {
               <span className="text-sm text-graphite-400">{t.settings.balance}</span>
               <span className="flex items-center gap-1.5 font-display text-xl text-yume-300">
                 <span className="text-yume-400">◆</span>
-                {balance} <span className="text-sm text-graphite-500">Y</span>
+                {formatY(balance)} <span className="text-sm text-graphite-500">Y</span>
               </span>
             </div>
             <div className="flex items-center justify-between">
               <span className="text-sm text-graphite-400">{t.settings.chatBalance}</span>
               <span className="flex items-center gap-1.5 font-display text-xl text-sky-300">
                 <span className="text-sky-300">✦</span>
-                {chat.costLeft}{' '}
-                <span className="text-sm text-graphite-500">{t.chat.kopecksUnit}</span>
-                {chat.balance > 0 && (
-                  <span className="text-[11px] font-normal text-graphite-500">
-                    ({t.yume.chatWallet(chat.balance)})
-                  </span>
-                )}
+                {formatY(chat.balance)} <span className="text-sm text-graphite-500">Y</span>
+                <span className="text-[11px] font-normal text-graphite-500">
+                  · {t.yume.chatBudgetTitle(chat.costLeft, chat.costTotal)}
+                </span>
               </span>
             </div>
           </div>

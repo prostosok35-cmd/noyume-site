@@ -29,7 +29,7 @@ import { providerErrorMessage } from '@/services/providerErrors';
 import { prepareImageUpload } from '@/utils/imageFile';
 import { loadWithQuietRetry } from '@/services/silentRetry';
 import { modelNote } from '@/constants/modelNotes';
-import { PLANS, discountPercent, isModelAllowed } from '@/constants/economy';
+import { PLANS, discountPercent, formatY, isModelAllowed } from '@/constants/economy';
 
 /**
  * Отдельный экран правки фото. Референс сжимается на клиенте и уходит
@@ -195,7 +195,7 @@ export default function PhotoEdit() {
         </div>
         <span className="inline-flex items-center gap-2 rounded-xl border border-white/10 bg-graphite-900/60 px-3 py-2 text-xs text-graphite-300">
           <Wallet size={14} className="text-yume-400" />
-          {t.gen.balance}: <strong className="text-white">◆ {balance} Y</strong>
+          {t.gen.balance}: <strong className="text-white">◆ {formatY(balance)} Y</strong>
         </span>
       </div>
 
@@ -424,7 +424,7 @@ export default function PhotoEdit() {
                 </span>
               </div>
               <p className="text-[11px] text-graphite-500 mt-1">
-                {t.gen.balance}: {balance} Y
+                {t.gen.balance}: {formatY(balance)} Y
                 {PLANS[plan].discount > 0 && priceY !== null && (
                   <> · {t.gen.discountNote(discountPercent(plan))}</>
                 )}

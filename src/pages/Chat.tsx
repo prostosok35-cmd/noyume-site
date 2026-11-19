@@ -4,6 +4,7 @@ import { useLang } from '@/context/LanguageContext';
 import { useYume } from '@/context/YumeContext';
 import { useAdultMode } from '@/context/AdultModeContext';
 import { MAX_MESSAGES_PER_CHAT } from '@/services/chatEngine';
+import { formatY } from '@/constants/economy';
 import {
   chatMessageKopecks,
   fetchChatModels,
@@ -18,6 +19,7 @@ import {
   getActiveCharKey,
   getChatModel,
   hasCharacterConversations,
+  historyAfterSummary,
   isAiConfigured,
   listCharacterConversations,
   loadConversation,
@@ -331,7 +333,7 @@ export default function Chat() {
     // не оплачивает весь текст заново.
     const stored = loadConversation(convKey);
     const outgoing = [...messages, userMsg];
-    const historyToSend = stored.summary ? outgoing.slice(-12) : outgoing;
+    const historyToSend = historyAfterSummary(outgoing, stored.summaryUpTo);
     const ask = () =>
       chatCompletion(
         historyToSend.map((m) => ({ role: m.role, content: m.content })),
@@ -484,9 +486,7 @@ export default function Chat() {
           >
             <Sparkles size={14} className="text-yume-400" />
             {t.chat.kopecksShort(chat.costLeft)}
-            {chat.balance > 0 && (
-              <span className="text-graphite-400">+{chat.balance} Y</span>
-            )}
+            <span className="text-graphite-400">· {formatY(chat.balance)} Y</span>
           </div>
         </div>
 

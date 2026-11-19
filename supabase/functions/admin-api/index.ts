@@ -2,8 +2,10 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2.57.4";
 import { r2Delete, r2PublicUrl, r2Put } from "../_shared/r2.ts";
 
+// ACAO выдаёт только withCors() и только для разрешённого Origin.
+// Статическая звёздочка позволяла любой странице читать ответы админки
+// с украденным паролем.
 const corsHeaders = {
-  "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
   "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Client-Info, Apikey",
 };
@@ -70,22 +72,53 @@ function hostOf(value: string): string | null {
   }
 }
 
-/** Не даёт чужой странице дёргать админку через браузер. */
+const OWN_DOMAIN = "noyume.ru";
+const DEV_ORIGINS_ENABLED = Deno.env.get("ALLOW_DEV_ORIGINS") === "1";
+
+function isLocalHost(hostname: string): boolean {
+  return hostname === "localhost" || hostname === "127.0.0.1" || hostname === "0.0.0.0";
+}
+
+function isOwnHost(hostname: string): boolean {
+  return hostname === OWN_DOMAIN || hostname.endsWith(`.${OWN_DOMAIN}`);
+}
+
+/**
+ * Не даёт чужой странице дёргать админку через браузер.
+ * Публичный сайт — только https и только свой домен или ALLOWED_ORIGINS.
+ * Localhost разрешён, только если явно включён ALLOW_DEV_ORIGINS=1.
+ */
 function originAllowed(req: Request): boolean {
   const source = req.headers.get("origin") ?? req.headers.get("referer") ?? "";
   if (!source) return true; // curl/скрипт без Origin: пароль всё равно нужен
-  const host = hostOf(source);
-  if (!host) return false;
-  const hostname = host.split(":")[0];
-  if (hostname === "localhost" || hostname === "127.0.0.1" || hostname === "0.0.0.0") {
-    return true;
+  let url: URL;
+  try {
+    url = new URL(source);
+  } catch {
+    return false;
   }
+  const hostname = url.hostname.toLowerCase();
+  if (isLocalHost(hostname)) return DEV_ORIGINS_ENABLED;
+  if (url.protocol !== "https:") return false;
+  if (isOwnHost(hostname)) return true;
   const allow = allowedOrigins();
-  if (allow.length === 0 || allow.includes("*")) return true;
   return allow.some((entry) => {
     const entryHost = hostOf(entry) ?? entry.toLowerCase();
-    return entryHost === host || entryHost === hostname;
+    return entryHost === url.host.toLowerCase();
   });
+}
+
+/** CORS-ответ только для разрешённого Origin; без него браузер ответ не прочитает. */
+function withCors(res: Response, req: Request): Response {
+  const origin = req.headers.get("origin");
+  const headers = new Headers(res.headers);
+  if (origin && originAllowed(req)) {
+    headers.set("Access-Control-Allow-Origin", origin);
+    headers.append("Vary", "Origin");
+  } else {
+    headers.delete("Access-Control-Allow-Origin");
+  }
+  return new Response(res.body, { status: res.status, headers });
 }
 
 /** IP вызывающего; Supabase/Cloudflare перезаписывают эти заголовки снаружи. */
@@ -115,7 +148,7 @@ function authFailureResponse(data: unknown): Response {
   return jsonResponse({ error: "Unauthorized", code: "admin_unauthorized" }, 401);
 }
 
-Deno.serve(async (req: Request) => {
+async function handleAdminRequest(req: Request): Promise<Response> {
   if (!originAllowed(req)) {
     return errorResponse("Origin not allowed", 403);
   }
@@ -432,7 +465,7 @@ Deno.serve(async (req: Request) => {
         .toISOString()
         .slice(0, 10);
 
-      const [dayRes, weekRes] = await Promise.all([
+      const [dayRes, weekRes, spendRes] = await Promise.all([
         admin
           .from("ai_usage")
           .select("device_key, ip, kind, model, requests, updated_at")
@@ -442,9 +475,14 @@ Deno.serve(async (req: Request) => {
           .select("day, requests")
           .gte("day", since)
           .lte("day", day),
+        // Фактическая себестоимость: ai_usage считает только вызовы, а деньги
+        // лежат в ai_request_log. Суммы считает SQL, иначе PostgREST обрезал
+        // бы выборку и расход занижался бы.
+        admin.rpc("ai_spend_stats", { p_day: day, p_since: since }),
       ]);
       if (dayRes.error) return errorResponse(dayRes.error.message, 500);
       if (weekRes.error) return errorResponse(weekRes.error.message, 500);
+      if (spendRes.error) console.error("ai_spend_stats:", spendRes.error.message);
 
       interface UsageRow {
         device_key: string;
@@ -495,17 +533,54 @@ Deno.serve(async (req: Request) => {
         byDevice.set(row.device_key, d);
       }
 
+      // Деньги: суммы из ai_request_log, посчитанные SQL-функцией.
+      interface SpendStats {
+        dayCostRub: number | string;
+        dayChargedY: number | string;
+        dayRequests: number;
+        byModel: Array<{
+          kind: string;
+          model: string;
+          requests: number;
+          costRub: number | string;
+          chargedY: number | string;
+        }>;
+        byDay: Array<{ day: string; costRub: number | string }>;
+      }
+      const spendNum = (value: number | string | null | undefined) => {
+        const n = Number(value);
+        return Number.isFinite(n) && n > 0 ? n : 0;
+      };
+      const rawSpend = (spendRes.data ?? {}) as Partial<SpendStats>;
+      const spend = {
+        dayCostRub: spendNum(rawSpend.dayCostRub),
+        dayChargedY: spendNum(rawSpend.dayChargedY),
+        dayRequests: Number(rawSpend.dayRequests) || 0,
+        byModel: (rawSpend.byModel ?? []).map((m) => ({
+          kind: m.kind || "",
+          model: m.model || "",
+          requests: Number(m.requests) || 0,
+          costRub: spendNum(m.costRub),
+          chargedY: spendNum(m.chargedY),
+        })),
+        byDay: (rawSpend.byDay ?? []).map((d) => ({
+          day: d.day,
+          costRub: spendNum(d.costRub),
+        })),
+      };
+      const spendDay = new Map(spend.byDay.map((d) => [d.day, d.costRub]));
+
       // Неделя: 7 точек, пустые дни — нули, чтобы график не «схлопывался».
       const weekMap = new Map<string, number>();
       for (const w of (weekRes.data ?? []) as Array<{ day: string; requests: number }>) {
         weekMap.set(w.day, (weekMap.get(w.day) ?? 0) + (Number(w.requests) || 0));
       }
-      const week: Array<{ day: string; requests: number }> = [];
+      const week: Array<{ day: string; requests: number; costRub: number }> = [];
       for (let i = 6; i >= 0; i--) {
         const d = new Date(new Date(`${day}T00:00:00Z`).getTime() - i * 86400000)
           .toISOString()
           .slice(0, 10);
-        week.push({ day: d, requests: weekMap.get(d) ?? 0 });
+        week.push({ day: d, requests: weekMap.get(d) ?? 0, costRub: spendDay.get(d) ?? 0 });
       }
 
       const sortDesc = <T extends { requests: number }>(list: T[]) =>
@@ -515,6 +590,10 @@ Deno.serve(async (req: Request) => {
         day,
         totals: {
           requests: total,
+          // Себестоимость завершённых запросов за выбранный день, в рублях.
+          costRub: spend.dayCostRub,
+          // Сколько Y при этом реально списано с пользователей.
+          chargedY: spend.dayChargedY,
           devices: byDevice.size,
           models: byModel.size,
           networks: networks.size,
@@ -523,6 +602,9 @@ Deno.serve(async (req: Request) => {
         byModel: sortDesc([...byModel.values()]),
         byDevice: sortDesc([...byDevice.values()]).slice(0, 100),
         week,
+        // Деньги отдельно от вызовов: в byModel есть и бесплатные для
+        // пользователя сжатия памяти, которые ai_usage не считает.
+        spend,
       });
     }
 
@@ -530,4 +612,6 @@ Deno.serve(async (req: Request) => {
   } catch (err) {
     return errorResponse(err.message || "Internal error", 500);
   }
-});
+}
+
+Deno.serve(async (req: Request) => withCors(await handleAdminRequest(req), req));
