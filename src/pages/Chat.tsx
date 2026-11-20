@@ -438,8 +438,8 @@ export default function Chat() {
         hiddenAdult={adult ? 0 : models.filter((m) => m.rating === 'adult').length}
         modelId={activeAllowed() ? modelId : ''}
         plan={plan}
-        chatBudgetLeft={chat.costLeft}
-        chatBudgetTotal={chat.costTotal}
+        chatBudgetLeft={0}
+        chatBudgetTotal={0}
         chatBalance={chat.balance}
         chatCostKopecks={perMessageKopecks}
         claim={claim}
@@ -478,15 +478,11 @@ export default function Chat() {
           </div>
           <div
             className="flex items-center gap-1.5 text-sm font-semibold text-yume-200"
-            title={t.chat.freeLimitNote(
-              chat.costLeft,
-              chat.costTotal,
-              chat.balance,
-            )}
+            title={t.chat.freeLimitNote(0, 0, chat.balance)}
           >
             <Sparkles size={14} className="text-yume-400" />
-            {t.chat.kopecksShort(chat.costLeft)}
-            <span className="text-graphite-400">· {formatY(chat.balance)} Y</span>
+            {formatY(chat.balance)} Y
+            <span className="text-graphite-400">· +1 Y/день</span>
           </div>
         </div>
 

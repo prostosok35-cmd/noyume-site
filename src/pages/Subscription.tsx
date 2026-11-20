@@ -18,7 +18,7 @@ import {
   CHAT_Y_PACKS,
   PLANS,
   PLAN_ORDER,
-  dailyChatKopecks,
+  chatGiftY,
   formatY,
   planPriceY,
   type PlanId,
@@ -338,7 +338,7 @@ export default function Subscription() {
           </div>
         </section>
 
-        {/* Daily budget in kopecks + reply price */}
+        {/* Daily chat Y gift + reply price */}
         <section className="reveal">
           <SectionTitle
             icon={<MessageCircle size={18} />}
@@ -359,7 +359,7 @@ export default function Subscription() {
                   {t.subscriptions.plans[id].name}
                 </p>
                 <p className="mt-2 font-display text-2xl font-bold text-white">
-                  {t.subscriptions.chatBudgetPerDay(dailyChatKopecks(id))}
+                  {t.subscriptions.chatGiftPerDay(chatGiftY(id))}
                 </p>
                 <p className="mt-1 text-[11px] text-graphite-500">
                   {t.subscriptions.budgetHint}

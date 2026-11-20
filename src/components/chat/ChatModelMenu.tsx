@@ -7,7 +7,7 @@ import {
   studioModelLabel,
   type StudioModel,
 } from '@/services/aiModels';
-import { dailyChatKopecks, isModelAllowed, type ModelTier, type PlanId } from '@/constants/economy';
+import { isModelAllowed, type ModelTier, type PlanId } from '@/constants/economy';
 import { modelNote } from '@/constants/modelNotes';
 import { useLang } from '@/context/LanguageContext';
 
@@ -189,11 +189,11 @@ interface Props {
   onChange: (id: string) => void;
   plan: PlanId;
   disabled?: boolean;
-  /** Остаток дневного бюджета в копейках себестоимости. */
+  /** Оставлено для совместимости: дневного бюджета чата больше нет. */
   freeLeft?: number;
-  /** Весь дневной бюджет в копейках. */
+  /** Оставлено для совместимости: дневного бюджета чата больше нет. */
   freeTotal?: number;
-  /** Купленный Y чата: показывается рядом с бесплатным лимитом. */
+  /** Накопленный запас Y чата — единственный источник оплаты реплик. */
   chatBalance?: number;
   /** Сколько 18+ моделей скрыто без взрослого режима — чтобы не казалось, что их нет. */
   hiddenAdult?: number;
@@ -256,8 +256,6 @@ export default function ChatModelMenu({
   onChange,
   plan,
   disabled,
-  freeLeft,
-  freeTotal,
   chatBalance = 0,
   hiddenAdult = 0,
 }: Props) {
@@ -743,7 +741,7 @@ export default function ChatModelMenu({
                                     ) : (
                                       <span
                                         className="shrink-0 whitespace-nowrap text-[11px] text-yume-300"
-                                        title={t.chat.freeRepliesLine(priceKopecks, freeLeft ?? 0, freeTotal ?? dailyChatKopecks(plan), chatBalance)}
+                                        title={t.chat.freeRepliesLine(priceKopecks, 0, 0, chatBalance)}
                                       >
                                         ≈{priceKopecks} {t.chat.kopecksUnit}
                                       </span>
@@ -774,15 +772,9 @@ export default function ChatModelMenu({
               </div>
 
               <p className="shrink-0 border-t border-white/5 px-3 py-2 text-[10px] text-graphite-600">
-                {freeLeft && freeLeft > 0
-                  ? t.chat.freeLimitNote(
-                      freeLeft,
-                      freeTotal ?? dailyChatKopecks(plan),
-                      chatBalance,
-                    )
-                  : chatBalance > 0
-                    ? t.chat.chatWalletLine(chatBalance)
-                    : t.chat.quotaRenews}
+                {chatBalance > 0
+                  ? t.chat.chatWalletLine(chatBalance)
+                  : t.chat.quotaRenews}
               </p>
             </div>
           </>,

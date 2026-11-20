@@ -276,6 +276,26 @@ export interface ProductPreviewLink {
   sort_order: number;
 }
 
+/** Заявка в публичную галерею из user_files (модерация). */
+export interface GalleryModerationRow {
+  id: string;
+  kind: 'image' | 'video' | 'audio';
+  mime_type: string;
+  size_bytes: number;
+  prompt: string;
+  model_label: string;
+  is_adult: boolean;
+  gallery_status: 'pending' | 'approved' | 'rejected';
+  gallery_note: string | null;
+  gallery_url: string | null;
+  gallery_requested_at: string | null;
+  gallery_reviewed_at: string | null;
+  created_at: string;
+  /** Подписанная ссылка на приватный файл — только для админки. */
+  previewUrl: string | null;
+  url: string | null;
+}
+
 // --- API ---
 
 export const adminApi = {
@@ -302,6 +322,18 @@ export const adminApi = {
 
   /** Расход AI: сутки (по умолчанию сегодня, UTC) + итоги за 7 дней. */
   aiUsage: (day?: string) => adminCall('ai-usage', { day }) as Promise<AiUsageSnapshot>,
+
+  /** Очередь модерации публичной галереи. */
+  galleryList: (status: 'pending' | 'approved' | 'rejected' = 'pending') =>
+    adminCall('gallery-list', { status }) as Promise<GalleryModerationRow[]>,
+
+  /** Одобрить или отклонить работу; одобрение публикует копию в R2. */
+  galleryReview: (fileId: string, decision: 'approve' | 'reject', note?: string) =>
+    adminCall('gallery-review', { fileId, decision, note }) as Promise<{
+      ok: boolean;
+      status: 'approved' | 'rejected';
+      url?: string;
+    }>,
 
   /** Загрузка обложки/аватара/арта в Cloudflare R2 через admin-api.
    * Картинка сначала ужимается на клиенте (prepareImageUpload): фото с

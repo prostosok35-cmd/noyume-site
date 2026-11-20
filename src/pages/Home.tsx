@@ -1,10 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { ArrowRight, Heart, Images, Package, Gamepad2, Users, MessageCircle, Sparkles } from 'lucide-react';
 import { useRouter } from '@/router/Router';
 import { useLang } from '@/context/LanguageContext';
 import { useCatalog } from '@/context/CatalogContext';
 import { useAdultMode } from '@/context/AdultModeContext';
 import { subscribeGenerations, type GeneratedArt } from '@/data/generations';
+import { fetchPublicGallery } from '@/services/userFiles';
 import GeneratedArtCard from '@/components/GeneratedArtCard';
 import { projects } from '@/data/content';
 import ArtworkCard from '@/components/ArtworkCard';
@@ -19,8 +20,49 @@ export default function Home() {
   const { adult } = useAdultMode();
   const visibleArtworks = artworks.filter((a) => !a.isAdult || adult);
   const [generations, setGenerations] = useState<readonly GeneratedArt[]>([]);
+  const [community, setCommunity] = useState<readonly GeneratedArt[]>([]);
 
   useEffect(() => subscribeGenerations(setGenerations), []);
+
+  // Публичная галерея: только работы, прошедшие ручную модерацию.
+  useEffect(() => {
+    let alive = true;
+    fetchPublicGallery(adult)
+      .then((items) => {
+        if (!alive) return;
+        setCommunity(
+          items.map((item) => ({
+            id: `gallery-${item.id}`,
+            prompt: item.prompt,
+            modelId: item.modelLabel || 'AI',
+            rating: item.isAdult ? 'adult' : 'sfw',
+            kind: item.kind,
+            imageUrl: item.url,
+            chargedY: 0,
+            createdAt: item.createdAt,
+            fromGallery: true,
+          })),
+        );
+      })
+      .catch(() => {
+        /* галерея недоступна — локальная лента всё равно работает */
+      });
+    return () => {
+      alive = false;
+    };
+  }, [adult]);
+
+  const feed = useMemo(() => {
+    const seen = new Set<string>();
+    return [...community, ...generations]
+      .filter((item) => {
+        if (seen.has(item.imageUrl)) return false;
+        seen.add(item.imageUrl);
+        return true;
+      })
+      .sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1))
+      .slice(0, 10);
+  }, [community, generations]);
 
   return (
     <div className="relative z-10">
@@ -342,9 +384,9 @@ export default function Home() {
               {t.nav.generate}
             </button>
           </div>
-          {generations.length > 0 ? (
+          {feed.length > 0 ? (
             <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-5 gap-3">
-              {generations.slice(0, 10).map((art) => (
+              {feed.map((art) => (
                 <GeneratedArtCard key={art.id} art={art} />
               ))}
             </div>

@@ -8,20 +8,14 @@
  * `functions/v1/wallet-api`). localStorage хранит лишь кэш снимка для
  * мгновенного рендера — тратить из него нельзя.
  *
- * Что осталось на клиенте: отображение суточной квоты (по серверному
- * dayLeft), цена реплики для подписи и тарифные константы для UI.
- * Все списания, начисления и проверки лимитов делает сервер.
+ * Что осталось на клиенте: отображение запаса Y чата, цена реплики для
+ * подписи и тарифные константы для UI. Суточного лимита чата нет: сервер
+ * списывает реплику из накопленного запаса, а подарок +1 Y в день копит его.
  */
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
-import {
-  PLANS,
-  chatPriceFor,
-  dailyChatKopecks,
-  dailyChatQuota,
-  type PlanId,
-} from '@/constants/economy';
+import { PLANS, chatPriceFor, type PlanId } from '@/constants/economy';
 import {
   fetchWallet,
   walletAction,
@@ -51,31 +45,31 @@ const LEGACY_KEYS = [
 export const CLAIM_INTERVAL_DAYS = 1;
 
 export interface ChatQuota {
-  /** Сколько бесплатного Y чата доступно прямо сейчас. */
+  /** Оставлено для совместимости: дневной квоты больше нет. */
   freeLeft: number;
-  /** Вся суточная квота тарифа. */
+  /** Оставлено для совместимости: дневной квоты больше нет. */
   freeTotal: number;
-  /** Осталось от сегодняшней квоты (завтра не переносится). */
+  /** Оставлено для совместимости: дневной квоты больше нет. */
   dayLeft: number;
-  /** Суточная квота тарифа. */
+  /** Оставлено для совместимости: дневной квоты больше нет. */
   dayTotal: number;
-  /** Сколько Y квоты уже потрачено сегодня. */
+  /** Оставлено для совместимости: дневной квоты больше нет. */
   dayUsed: number;
-  /** День токенного бюджета (ISO). */
+  /** День последнего списания (ISO). */
   costDay: string;
-  /** Дневной бюджет себестоимости в копейках. */
+  /** Оставлено для совместимости: дневного бюджета больше нет. */
   costTotal: number;
-  /** Потрачено копеек себестоимости сегодня. */
+  /** Оставлено для совместимости: дневного бюджета больше нет. */
   costUsed: number;
-  /** Остаток токенного бюджета в копейках. */
+  /** Оставлено для совместимости: дневного бюджета больше нет. */
   costLeft: number;
-  /** Алиасы старого кода: теперь это суточные значения. */
+  /** Алиасы старого кода. */
   weekLeft: number;
   weekTotal: number;
   weekUnlocked: number;
-  /** Купленный/легаси Y чата: не сгорает. */
+  /** Накопленный запас Y чата: не сгорает и не имеет суточного лимита. */
   balance: number;
-  /** Всё доступное на чат: остаток квоты + купленное. */
+  /** Всё доступное на чат: весь запас. */
   total: number;
   /** Старые купленные сообщения (не сгорают; 1 единица = 1 реплика). */
   paid: number;
@@ -100,11 +94,11 @@ export interface ClaimState {
   nextY: number;
   /** Дневная порция без учёта потолка — для подписи «+N Y в день». */
   dailyY: number;
-  /** Сколько Y чата даст сегодняшний подарок (1 / 2 / 3). */
+  /** Сколько Y чата даст сегодняшний подарок (всегда 1). */
   nextChatY: number;
-  /** Сколько Y чата даёт подарок на этом тарифе. */
+  /** Сколько Y чата даёт подарок на этом тарифе (всегда 1). */
   dailyChatY: number;
-  /** Дневной бюджет себестоимости в копейках — для подписи «≈N сообщений». */
+  /** Оставлено для совместимости: дневного бюджета больше нет. */
   dailyChatKopecks: number;
   /** Бесплатная картинка дня ещё не потрачена. */
   imageReady: boolean;
@@ -272,37 +266,27 @@ export function YumeProvider({ children }: { children: ReactNode }) {
   const plan = safePlan(snapshot?.plan);
 
   const chat = useMemo<ChatQuota>(() => {
-    const dayTotal = nonNeg(snapshot?.chat?.dayTotal) || dailyChatQuota(plan);
-    const dayUsed = nonNeg(snapshot?.chat?.dayUsed);
-    const dayLeft = snapshot?.chat?.dayLeft != null
-      ? nonNeg(snapshot.chat.dayLeft)
-      : Math.max(0, dayTotal - dayUsed);
-    const costTotal = nonNeg(snapshot?.chat?.costTotal) || dailyChatKopecks(plan);
-    const costUsed = nonNeg(snapshot?.chat?.costUsed);
-    const costLeft = snapshot?.chat?.costLeft != null
-      ? nonNeg(snapshot.chat.costLeft)
-      : Math.max(0, costTotal - costUsed);
     const paid = nonNeg(snapshot?.chat?.paid);
     const earnedY = nonNeg(snapshot?.earned);
     const earnedYCap = PLANS[plan]?.earnedYCap ?? 0;
     const balance = nonNeg(snapshot?.balance);
     const chatBalance = money(snapshot?.chatBalance ?? snapshot?.chat?.balance);
+    // Дневного бюджета больше нет: весь доступный объём — накопленный запас.
     return {
-      freeLeft: dayLeft,
-      freeTotal: dayTotal,
-      dayLeft,
-      dayTotal,
-      dayUsed,
+      freeLeft: 0,
+      freeTotal: 0,
+      dayLeft: 0,
+      dayTotal: 0,
+      dayUsed: 0,
       costDay: snapshot?.chat?.costDay ?? '',
-      costTotal,
-      costUsed,
-      costLeft,
-      weekLeft: dayLeft,
-      weekTotal: dayTotal,
-      weekUnlocked: dayTotal,
+      costTotal: 0,
+      costUsed: 0,
+      costLeft: 0,
+      weekLeft: 0,
+      weekTotal: 0,
+      weekUnlocked: 0,
       balance: chatBalance,
-      // Копейки токенного бюджета; купленный Y чата показывается отдельно.
-      total: costLeft,
+      total: chatBalance,
       paid,
       costY: chatPriceFor(plan),
       earnedY,
@@ -316,12 +300,8 @@ export function YumeProvider({ children }: { children: ReactNode }) {
     const c = snapshot?.claim;
     // Новый снимок отдаёт Y-бюджет в nextChatY/dailyChatY. Старые алиасы
     // nextMessages/dailyMessages оставлены сервером на один релиз.
-    const dailyChatY = nonNeg(
-      c?.dailyChatY ?? dailyChatQuota(plan),
-    );
-    const dailyChatBudget = nonNeg(
-      c?.dailyChatKopecks ?? dailyChatKopecks(plan),
-    );
+    const dailyChatY = nonNeg(c?.dailyChatY) || 1;
+    const dailyChatBudget = 0;
     return {
       ready: Boolean(c?.ready),
       daysLeft: nonNeg(c?.daysLeft),

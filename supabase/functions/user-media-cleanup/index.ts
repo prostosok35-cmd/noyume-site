@@ -16,7 +16,7 @@ Deno.serve(async () => {
 
   const { data: expired, error } = await admin
     .from("user_files")
-    .select("id, storage_path")
+    .select("id, storage_path, gallery_path")
     .lt("expires_at", new Date().toISOString())
     .is("deleted_at", null);
   if (error) {
@@ -31,6 +31,13 @@ Deno.serve(async () => {
       removed++;
     } catch {
       /* объект мог истечь ранее — строку всё равно помечаем */
+    }
+    if (rec.gallery_path) {
+      try {
+        await r2Delete(rec.gallery_path);
+      } catch {
+        /* публичная копия могла быть удалена вручную */
+      }
     }
     await admin.from("user_files").update({ deleted_at: new Date().toISOString() }).eq("id", rec.id);
   }

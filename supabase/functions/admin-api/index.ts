@@ -1,6 +1,6 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2.57.4";
-import { r2Delete, r2PublicUrl, r2Put } from "../_shared/r2.ts";
+import { r2Delete, r2PublicUrl, r2Put, r2SignedUrl } from "../_shared/r2.ts";
 
 // ACAO выдаёт только withCors() и только для разрешённого Origin.
 // Статическая звёздочка позволяла любой странице читать ответы админки
@@ -45,6 +45,18 @@ const AI_SETTINGS_COLUMNS = new Set(["auto_check", "system_prompt", "allowed_mod
 /** Разрешённые форматы обложек и лимит (2 МБ достаточно для cover/avatars). */
 const ALLOWED_IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
 const MAX_IMAGE_BYTES = 2 * 1024 * 1024;
+
+/** Расширение публичной копии галереи по MIME пользовательского файла. */
+function galleryExt(mime: string): string {
+  if (mime === "image/png") return ".png";
+  if (mime === "image/jpeg") return ".jpg";
+  if (mime === "image/webp") return ".webp";
+  if (mime === "image/gif") return ".gif";
+  if (mime === "video/mp4") return ".mp4";
+  if (mime === "audio/mpeg") return ".mp3";
+  if (mime === "audio/wav") return ".wav";
+  return ".bin";
+}
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -429,13 +441,131 @@ async function handleAdminRequest(req: Request): Promise<Response> {
       return jsonResponse(data);
     }
 
+    /**
+     * Очередь модерации публичной галереи. Приватные файлы показываются
+     * админу по подписанной ссылке; в публичный бакет ничего не попадает до
+     * одобрения.
+     */
+    if (action === "gallery-list") {
+      const status = typeof body.status === "string" ? body.status : "pending";
+      if (!["pending", "approved", "rejected"].includes(status)) {
+        return errorResponse("Invalid gallery status", 400);
+      }
+      const { data, error } = await admin
+        .from("user_files")
+        .select("id, kind, mime_type, size_bytes, prompt, model_label, is_adult, gallery_status, gallery_note, gallery_url, storage_path, gallery_requested_at, gallery_reviewed_at, created_at")
+        .eq("gallery_status", status)
+        .is("deleted_at", null)
+        .order("gallery_requested_at", { ascending: false })
+        .limit(100);
+      if (error) return errorResponse(error.message, 500);
+
+      const rows = await Promise.all(
+        (data ?? []).map(async (row) => {
+          let previewUrl: string | null = null;
+          if (status === "pending" || status === "rejected") {
+            try {
+              previewUrl = await r2SignedUrl(row.storage_path, 3600);
+            } catch {
+              previewUrl = null;
+            }
+          }
+          const { storage_path: _storagePath, ...safe } = row;
+          return { ...safe, previewUrl, url: row.gallery_url ?? null };
+        }),
+      );
+      return jsonResponse(rows);
+    }
+
+    /**
+     * Одобрить или отклонить работу. Одобрение копирует файл из приватного
+     * бакета в публичный и только тогда выставляет gallery_url; отклонение
+     * удаляет публичную копию, если работа была одобрена раньше.
+     */
+    if (action === "gallery-review") {
+      const fileId = typeof body.fileId === "string" ? body.fileId : "";
+      const decision = typeof body.decision === "string" ? body.decision : "";
+      if (!fileId || !["approve", "reject"].includes(decision)) {
+        return errorResponse("Need fileId and decision approve|reject", 400);
+      }
+      const { data: rec, error: findError } = await admin
+        .from("user_files")
+        .select("id, storage_path, gallery_path, mime_type, gallery_status")
+        .eq("id", fileId)
+        .maybeSingle();
+      if (findError) return errorResponse(findError.message, 500);
+      if (!rec) return errorResponse("File not found", 404);
+
+      if (decision === "reject") {
+        if (rec.gallery_path) {
+          try {
+            await r2Delete(rec.gallery_path);
+          } catch {
+            /* публичной копии могло уже не быть */
+          }
+        }
+        const { error } = await admin
+          .from("user_files")
+          .update({
+            gallery_status: "rejected",
+            gallery_url: null,
+            gallery_path: null,
+            gallery_reviewed_at: new Date().toISOString(),
+            gallery_note: typeof body.note === "string" ? body.note.slice(0, 300) : null,
+            // Отклонённая работа снова живёт по обычному TTL, а не вечно.
+            expires_at: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
+          })
+          .eq("id", fileId);
+        if (error) return errorResponse(error.message, 500);
+        return jsonResponse({ ok: true, status: "rejected" });
+      }
+
+      if (rec.gallery_status === "approved") {
+        return jsonResponse({ ok: true, status: "approved" });
+      }
+
+      const signed = await r2SignedUrl(rec.storage_path, 600);
+      const file = await fetch(signed);
+      if (!file.ok) {
+        return errorResponse(`Не удалось прочитать файл для галереи (${file.status})`, 502);
+      }
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      const key = `gallery/${rec.id}${galleryExt(rec.mime_type)}`;
+      try {
+        await r2Put(key, bytes, rec.mime_type);
+      } catch (e) {
+        return errorResponse(e instanceof Error ? e.message : "R2: публикация не удалась", 500);
+      }
+      let publicUrl: string;
+      try {
+        publicUrl = r2PublicUrl(key);
+      } catch (e) {
+        return errorResponse(e instanceof Error ? e.message : "R2_PUBLIC_URL не задан", 500);
+      }
+
+      const { error } = await admin
+        .from("user_files")
+        .update({
+          gallery_status: "approved",
+          gallery_url: publicUrl,
+          gallery_path: key,
+          gallery_reviewed_at: new Date().toISOString(),
+          gallery_note: null,
+          // Одобренная работа живёт в галерее, а не 7 дней.
+          expires_at: "2100-01-01T00:00:00Z",
+        })
+        .eq("id", fileId);
+      if (error) return errorResponse(error.message, 500);
+      return jsonResponse({ ok: true, status: "approved", url: publicUrl });
+    }
+
     /** Удалить временную генерацию владельца немедленно (как "пользователь удалил"). */
     if (action === "delete-user-file") {
       const { deviceKey, fileId } = body;
       if (!deviceKey || !fileId) return errorResponse("Missing deviceKey or fileId", 400);
       const { data: rec } = await admin
         .from("user_files")
-        .select("id, storage_path")
+        .select("id, storage_path, gallery_path")
         .eq("device_key", deviceKey)
         .eq("id", fileId)
         .maybeSingle();
@@ -445,6 +575,13 @@ async function handleAdminRequest(req: Request): Promise<Response> {
         await r2Delete(rec.storage_path);
       } catch {
         /* объекта может уже не быть — строку всё равно убираем */
+      }
+      if (rec.gallery_path) {
+        try {
+          await r2Delete(rec.gallery_path);
+        } catch {
+          /* публичной копии могло уже не быть */
+        }
       }
       await admin.from("user_files").delete().eq("device_key", deviceKey).eq("id", fileId);
       return jsonResponse({ success: true });

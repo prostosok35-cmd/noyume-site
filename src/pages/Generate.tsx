@@ -10,6 +10,8 @@ import {
   RefreshCw,
   Wallet,
   Pencil,
+  Download,
+  Images,
 } from 'lucide-react';
 import { useYume } from '@/context/YumeContext';
 import { useAdultMode } from '@/context/AdultModeContext';
@@ -34,7 +36,8 @@ import {
 } from '@/services/aiModels';
 import { addGeneration } from '@/data/generations';
 import { providerErrorMessage } from '@/services/providerErrors';
-import { uploadUserMedia } from '@/services/userFiles';
+import { requestGallery, uploadUserMedia, type GalleryStatusValue } from '@/services/userFiles';
+import { downloadFile, mediaExtension } from '@/utils/download';
 import { loadWithQuietRetry } from '@/services/silentRetry';
 import { PLANS, discountPercent, formatY, isModelAllowed } from '@/constants/economy';
 
@@ -101,13 +104,23 @@ export default function Generate() {
   const [quoteError, setQuoteError] = useState<string | null>(null);
   // Захват балансирующих переменных в ref — замыкание не протухает при ремаунте.
   const busyRef = useRef(false);
-  const [media, setMedia] = useState<{ kind: Tool; url: string; model: string; chargedY: number } | null>(
-    null,
-  );
+  const [media, setMedia] = useState<{
+    kind: Tool;
+    url: string;
+    model: string;
+    chargedY: number;
+    adult: boolean;
+  } | null>(null);
   /** Состояние сохранения результата: idle | saving | saved(fileId) | error. */
   const [savedState, setSavedState] = useState<{
     status: 'idle' | 'saving' | 'saved' | 'error';
     fileId?: string;
+    msg?: string;
+  }>({ status: 'idle' });
+  /** Статус заявки в публичную галерею (модерация). */
+  const [galleryState, setGalleryState] = useState<{
+    status: 'idle' | GalleryStatusValue;
+    note?: string | null;
     msg?: string;
   }>({ status: 'idle' });
 
@@ -215,6 +228,7 @@ export default function Generate() {
   const runGeneration = async () => {
     if (!model || effectivePrice === null || busy || !prompt.trim()) return;
     setError(null);
+    setGalleryState({ status: 'idle' });
     setBusy(true);
     busyRef.current = true;
     try {
@@ -246,20 +260,19 @@ export default function Generate() {
         url,
         model: studioModelLabel(model),
         chargedY: effectivePrice ?? 0,
+        adult: model.rating === 'adult',
       });
-      // Видео сервер уже положил в приватный user-uploads (signed URL на
-      // 7 дней) — повторно качать и архивировать его не нужно.
-      if (/\/storage\/v1\/object\/(sign|public)\//.test(url)) {
-        setSavedState({ status: 'saved' });
-        return;
-      }
       // Фон-сохранение результата в приватный user-uploads (TTL 7 дней).
+      // Нужно и для видео: без строки user_files кнопка «Сохранить в галерею»
+      // не знала бы, какой файл отправлять на модерацию.
       setSavedState({ status: 'saving' });
       try {
         const r = await fetch(url);
         if (!r.ok) throw new Error(`не удалось скачать результат (${r.status})`);
         const file = await uploadUserMedia(await r.blob(), {
           prompt: prompt.trim(),
+          modelLabel: studioModelLabel(model),
+          adult: model.rating === 'adult',
         });
         setSavedState({ status: 'saved', fileId: file.id });
       } catch (e2) {
@@ -279,6 +292,45 @@ export default function Generate() {
       busyRef.current = false;
     }
   };
+
+  /** Скачать результат: fetch+blob, иначе браузер откроет его в новой вкладке. */
+  const downloadResult = async () => {
+    if (!media) return;
+    const ext = mediaExtension(media.kind, media.url);
+    await downloadFile(media.url, `noyume-${media.kind}-${Date.now()}${ext}`);
+  };
+
+  /** Отправить уже сохранённый файл в публичную галерею (модерация). */
+  const saveToGallery = async () => {
+    if (!savedState.fileId || galleryState.status === 'pending' || galleryState.status === 'approved') {
+      return;
+    }
+    setGalleryState({ status: 'pending' });
+    try {
+      const res = await requestGallery(savedState.fileId);
+      setGalleryState({ status: res.status, note: res.note });
+    } catch (e) {
+      setGalleryState({
+        status: 'idle',
+        msg: e instanceof Error ? e.message : 'не удалось отправить',
+      });
+    }
+  };
+
+  const galleryBusy =
+    savedState.status === 'saving' ||
+    galleryState.status === 'pending' ||
+    galleryState.status === 'approved';
+  const galleryLabel =
+    savedState.status === 'saving'
+      ? t.gen.galleryPreparing
+      : galleryState.status === 'pending'
+        ? t.gen.galleryPending
+        : galleryState.status === 'approved'
+          ? t.gen.galleryApproved
+          : galleryState.status === 'rejected'
+            ? t.gen.galleryRetry
+            : t.gen.gallerySave;
 
   const planInfo = PLANS[plan];
   const canRun =
@@ -402,7 +454,39 @@ export default function Generate() {
                       · не сохранено
                     </span>
                   )}
+                  {galleryState.status === 'pending' && (
+                    <span className="ml-2 text-yume-300">· {t.gen.galleryPending}</span>
+                  )}
+                  {galleryState.status === 'approved' && (
+                    <span className="ml-2 text-green-300">· {t.gen.galleryApproved}</span>
+                  )}
+                  {galleryState.status === 'rejected' && (
+                    <span className="ml-2 text-amber-300" title={galleryState.note ?? ''}>
+                      · {t.gen.galleryRejected}
+                    </span>
+                  )}
+                  {galleryState.msg && (
+                    <span className="ml-2 text-amber-300">· {galleryState.msg}</span>
+                  )}
                 </p>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    onClick={() => void downloadResult()}
+                    className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl border border-yume-400/40 bg-yume-500/10 px-3 py-2 text-xs font-medium text-yume-100 transition-all hover:bg-yume-500/20"
+                  >
+                    <Download size={13} />
+                    {t.gen.download}
+                  </button>
+                  <button
+                    onClick={() => void saveToGallery()}
+                    disabled={!savedState.fileId || galleryBusy}
+                    title={!savedState.fileId ? t.gen.galleryNeedFile : undefined}
+                    className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl border border-white/10 px-3 py-2 text-xs font-medium text-graphite-200 transition-all hover:bg-white/5 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    <Images size={13} />
+                    {galleryLabel}
+                  </button>
+                </div>
                 <div className="flex gap-2">
                   <button
                     onClick={runGeneration}

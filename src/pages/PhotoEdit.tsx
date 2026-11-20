@@ -4,6 +4,7 @@ import {
   ArrowLeft,
   Check,
   Download,
+  Images,
   Loader2,
   Pencil,
   RefreshCw,
@@ -29,6 +30,12 @@ import { providerErrorMessage } from '@/services/providerErrors';
 import { prepareImageUpload } from '@/utils/imageFile';
 import { loadWithQuietRetry } from '@/services/silentRetry';
 import { modelNote } from '@/constants/modelNotes';
+import { downloadFile } from '@/utils/download';
+import {
+  requestGallery,
+  uploadUserMedia,
+  type GalleryStatusValue,
+} from '@/services/userFiles';
 import { PLANS, discountPercent, formatY, isModelAllowed } from '@/constants/economy';
 
 /**
@@ -70,6 +77,14 @@ export default function PhotoEdit() {
   const [result, setResult] = useState<{ url: string; model: string; chargedY: number } | null>(
     null,
   );
+  /** id сохранённой копии в приватном user-uploads — нужен для галереи. */
+  const [savedFileId, setSavedFileId] = useState<string | null>(null);
+  const [savingFile, setSavingFile] = useState(false);
+  const [galleryState, setGalleryState] = useState<{
+    status: 'idle' | GalleryStatusValue;
+    note?: string | null;
+    msg?: string;
+  }>({ status: 'idle' });
   const fileRef = useRef<HTMLInputElement>(null);
   const busyRef = useRef(false);
 
@@ -145,6 +160,8 @@ export default function PhotoEdit() {
   const runEdit = async () => {
     if (!model || !reference || !prompt.trim() || priceY === null || busyRef.current) return;
     setError(null);
+    setSavedFileId(null);
+    setGalleryState({ status: 'idle' });
     setBusy(true);
     busyRef.current = true;
     try {
@@ -163,6 +180,22 @@ export default function PhotoEdit() {
         imageUrl: url,
         chargedY: priceY,
       });
+      // Копия в приватном user-uploads: по ней работает модерация галереи.
+      setSavingFile(true);
+      try {
+        const file = await fetch(url);
+        if (!file.ok) throw new Error(`не удалось сохранить результат (${file.status})`);
+        const row = await uploadUserMedia(await file.blob(), {
+          prompt: prompt.trim(),
+          modelLabel: studioModelLabel(model),
+          adult: model.rating === 'adult',
+        });
+        setSavedFileId(row.id);
+      } catch (e2) {
+        setError(e2 instanceof Error ? e2.message : t.gen.unknownError);
+      } finally {
+        setSavingFile(false);
+      }
     } catch (e) {
       setError(
         e instanceof ProxyPaymentError
@@ -174,6 +207,34 @@ export default function PhotoEdit() {
       busyRef.current = false;
     }
   };
+
+  const saveToGallery = async () => {
+    if (!savedFileId || galleryState.status === 'pending' || galleryState.status === 'approved') {
+      return;
+    }
+    setGalleryState({ status: 'pending' });
+    try {
+      const res = await requestGallery(savedFileId);
+      setGalleryState({ status: res.status, note: res.note });
+    } catch (e) {
+      setGalleryState({
+        status: 'idle',
+        msg: e instanceof Error ? e.message : 'не удалось отправить',
+      });
+    }
+  };
+
+  const galleryBusy =
+    savingFile || galleryState.status === 'pending' || galleryState.status === 'approved';
+  const galleryLabel = savingFile
+    ? t.gen.galleryPreparing
+    : galleryState.status === 'pending'
+      ? t.gen.galleryPending
+      : galleryState.status === 'approved'
+        ? t.gen.galleryApproved
+        : galleryState.status === 'rejected'
+          ? t.gen.galleryRetry
+          : t.gen.gallerySave;
 
   return (
     <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 pt-24 pb-10">
@@ -285,14 +346,22 @@ export default function PhotoEdit() {
                   />
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                  <a
-                    href={result.url}
-                    download={downloadName(result.url)}
+                  <button
+                    onClick={() => void downloadFile(result.url, downloadName(result.url))}
                     className="inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded-xl text-xs font-medium border border-yume-400/40 bg-yume-500/10 text-yume-100 hover:bg-yume-500/20 transition-all"
                   >
                     <Download size={14} />
                     {t.gen.edit.download}
-                  </a>
+                  </button>
+                  <button
+                    onClick={() => void saveToGallery()}
+                    disabled={!savedFileId || galleryBusy}
+                    title={!savedFileId ? t.gen.galleryNeedFile : undefined}
+                    className="inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded-xl text-xs font-medium border border-white/10 text-graphite-200 hover:bg-white/5 disabled:opacity-50 disabled:cursor-not-allowed transition-all"
+                  >
+                    <Images size={14} />
+                    {galleryLabel}
+                  </button>
                   <button
                     onClick={runEdit}
                     disabled={!canRun}
@@ -304,6 +373,10 @@ export default function PhotoEdit() {
                 </div>
                 <p className="text-xs text-graphite-400">
                   {result.model} · −{result.chargedY} Y · {t.gen.edit.savedFeed}
+                  {galleryState.status === 'pending' && ` · ${t.gen.galleryPending}`}
+                  {galleryState.status === 'approved' && ` · ${t.gen.galleryApproved}`}
+                  {galleryState.status === 'rejected' && ` · ${t.gen.galleryRejected}`}
+                  {galleryState.msg && ` · ${galleryState.msg}`}
                 </p>
               </div>
             ) : (

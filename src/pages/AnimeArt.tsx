@@ -1,10 +1,13 @@
-import { useState, useRef } from 'react';
+import { useEffect, useState, useRef } from 'react';
 import type { ArtFilterCategory, ArtCategory } from '@/data/content';
 import { useRouter } from '@/router/Router';
 import { useLang } from '@/context/LanguageContext';
 import { useCatalog } from '@/context/CatalogContext';
 import { useAdultMode } from '@/context/AdultModeContext';
 import ArtworkCard from '@/components/ArtworkCard';
+import GeneratedArtCard from '@/components/GeneratedArtCard';
+import type { GeneratedArt } from '@/data/generations';
+import { fetchPublicGallery } from '@/services/userFiles';
 
 /** «Latest» — лента свежих загрузок, а не отдельная категория в БД. */
 const LATEST_LIMIT = 60;
@@ -18,7 +21,38 @@ export default function AnimeArt() {
   // Превью 18+ паков не участвуют в ленте без подтверждённого возраста.
   const visibleArtworks = artworks.filter((a) => !a.isAdult || adult);
   const [filter, setFilter] = useState<ArtFilterCategory>('All');
+  const [community, setCommunity] = useState<readonly GeneratedArt[]>([]);
   const scrollRef = useRef<HTMLDivElement>(null);
+
+  // Работы пользователей из Студии: только прошедшие ручную модерацию.
+  useEffect(() => {
+    let alive = true;
+    fetchPublicGallery(adult)
+      .then((items) => {
+        if (!alive) return;
+        setCommunity(
+          items.map((item) => ({
+            id: `gallery-${item.id}`,
+            prompt: item.prompt,
+            modelId: item.modelLabel || 'AI',
+            rating: item.isAdult ? 'adult' : 'sfw',
+            kind: item.kind,
+            imageUrl: item.url,
+            chargedY: 0,
+            createdAt: item.createdAt,
+            fromGallery: true,
+          })),
+        );
+      })
+      .catch(() => {
+        /* галерея сообщества недоступна — каталог работает как раньше */
+      });
+    return () => {
+      alive = false;
+    };
+  }, [adult]);
+
+  const showCommunity = community.length > 0 && (filter === 'All' || filter === 'Latest');
 
   const filterLabels: Record<ArtFilterCategory, string> = {
     All: t.animeart.filters.all,
@@ -73,6 +107,22 @@ export default function AnimeArt() {
             </button>
           ))}
         </div>
+
+        {showCommunity && (
+          <section className="mb-8">
+            <div className="mb-4 flex items-end justify-between gap-3">
+              <div>
+                <h2 className="section-title">{t.feed.communityTitle}</h2>
+                <p className="mt-1 text-sm text-graphite-400">{t.feed.communitySub}</p>
+              </div>
+            </div>
+            <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-5 gap-3">
+              {community.map((art) => (
+                <GeneratedArtCard key={art.id} art={art} />
+              ))}
+            </div>
+          </section>
+        )}
 
         {/* Pinterest masonry feed */}
         <div className="columns-2 md:columns-3 lg:columns-4 xl:columns-5 [column-fill:_balance] gap-3 sm:gap-4">

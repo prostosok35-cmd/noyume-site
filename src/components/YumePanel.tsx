@@ -23,10 +23,10 @@ interface YumePanelProps {
  * Рендерится через портал в body: компонент живёт внутри <header>, а у того
  * при скролле включается backdrop-blur — backdrop-filter создаёт containing
  * block для position:fixed, и панель обрезалась по высоте навбара.
- * Награда ежедневная: бесплатная картинка 1K на доступной модели и стрик. Суточная
- * квота чата начисляется сама при первом запросе дня и не копится. Тарифы
- * живут на отдельной странице `#/subscription` — здесь только кошелёк,
- * подарок, паки Y генерации и история.
+ * Награда ежедневная: бесплатная картинка 1K на доступной модели и стрик.
+ * Подарок даёт +1 Y чата в день, он копится в запасе без потолка и дневного
+ * лимита. Тарифы живут на отдельной странице `#/subscription` — здесь только
+ * кошелёк, подарок, паки Y генерации и история.
  */
 export default function YumePanel({ open, onClose }: YumePanelProps) {
   const { balance, claim, claimBonus, history, plan, chat } = useYume();
@@ -47,8 +47,6 @@ export default function YumePanel({ open, onClose }: YumePanelProps) {
     100,
     Math.round((chat.earnedY / Math.max(1, chat.earnedYCap)) * 100),
   );
-  // На Free подарок даёт +1 Y чата только пока запас ниже 6 Y: потолок 7 Y.
-  const chatGiftCapped = plan === 'free' && chat.balance > 6;
 
   // Фикс бага «панель обрезается при скролле колесиком»: открытая панель
   // блокирует скролл фона (тело и один общий overflow-lock на window),
@@ -156,9 +154,7 @@ export default function YumePanel({ open, onClose }: YumePanelProps) {
 
               <div>
                 <p className="text-xs text-graphite-200">{t.yume.chatWallet(chat.balance)}</p>
-                <p className="text-[10px] text-graphite-500 mt-0.5">
-                  {plan === 'free' ? t.yume.chatWalletFreeCap(7) : t.yume.chatWalletHint}
-                </p>
+                <p className="text-[10px] text-graphite-500 mt-0.5">{t.yume.chatWalletHint}</p>
               </div>
 
               {chat.boughtY > 0 && (
@@ -192,9 +188,7 @@ export default function YumePanel({ open, onClose }: YumePanelProps) {
                     : t.yume.packLine()}
               </p>
               <p className="text-[11px] text-graphite-400 mt-1">
-                {chatGiftCapped
-                  ? t.yume.packChatCapped
-                  : t.yume.packAuto(claim.nextChatY, claim.dailyChatKopecks)}
+                {t.yume.packAuto(claim.nextChatY)}
               </p>
               <p className="text-[11px] text-yume-200 mt-2">
                 🔥 {claim.claimedToday ? t.yume.streak(claim.streak) : t.yume.streakHint(claim.streak)}

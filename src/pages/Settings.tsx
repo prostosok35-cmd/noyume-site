@@ -178,7 +178,7 @@ export default function Settings() {
                 <span className="text-sky-300">✦</span>
                 {formatY(chat.balance)} <span className="text-sm text-graphite-500">Y</span>
                 <span className="text-[11px] font-normal text-graphite-500">
-                  · {t.yume.chatBudgetTitle(chat.costLeft, chat.costTotal)}
+                  · {t.yume.chatWalletTitle(chat.balance)}
                 </span>
               </span>
             </div>
@@ -192,10 +192,7 @@ export default function Settings() {
                   {t.settings.reward} · {t.settings.rewardAmount(claim.nextChatY)}
                 </p>
                 <p className="text-xs text-graphite-400 mt-0.5">
-                  {t.settings.rewardWeekly(
-                    claim.dailyChatKopecks,
-                    claim.nextChatY,
-                  )}
+                  {t.settings.rewardWeekly(claim.nextChatY)}
                 </p>
               </div>
               {claim.ready ? (

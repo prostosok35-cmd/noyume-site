@@ -12,10 +12,13 @@ export interface GeneratedArt {
   prompt: string;
   modelId: string;
   rating: ContentRating;
-  kind: ModelKind;
+  /** audio — музыка/озвучка из публичной галереи. */
+  kind: ModelKind | 'audio';
   imageUrl: string;
   chargedY: number;
   createdAt: string; // ISO
+  /** Работа из публичной галереи (прошла модерацию), а не локальная лента. */
+  fromGallery?: boolean;
 }
 
 const MAX_FEED = 20;

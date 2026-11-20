@@ -19,11 +19,13 @@ import ChatCharactersSection from '@/components/admin/ChatCharactersSection';
 import AiModelsSection from '@/components/admin/AiModelsSection';
 import AiUsageSection from '@/components/admin/AiUsageSection';
 import GameLooksSection from '@/components/admin/GameLooksSection';
+import GallerySection from '@/components/admin/GallerySection';
 
 type Section =
   | 'worlds'
   | 'characters'
   | 'images'
+  | 'gallery'
   | 'products'
   | 'assistant'
   | 'ai'
@@ -271,6 +273,7 @@ export default function Admin() {
     { id: 'worlds', label: 'Worlds', icon: Globe2 },
     { id: 'characters', label: 'Characters', icon: Users },
     { id: 'images', label: 'Images', icon: Image },
+    { id: 'gallery', label: 'Gallery moderation', icon: Image },
     { id: 'products', label: 'Products', icon: Package },
   ];
   const aiItems: { id: Section; label: string; icon: typeof Globe2 }[] = [
@@ -428,6 +431,7 @@ export default function Admin() {
                 onPick={(c) => setSelectedCharacter(c)}
               />
             ))}
+          {section === 'gallery' && <GallerySection />}
           {section === 'products' &&
             (selectedCharacter ? (
               <ProductsSection character={selectedCharacter} />

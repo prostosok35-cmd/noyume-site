@@ -361,8 +361,6 @@ export function ConversationView(p: ConversationViewProps) {
                   value={p.modelId}
                   onChange={p.onModel}
                   plan={p.plan}
-                  freeLeft={p.chatBudgetLeft}
-                  freeTotal={p.chatBudgetTotal}
                   chatBalance={p.chatBalance}
                 />
               </div>
@@ -551,16 +549,7 @@ export function ConversationView(p: ConversationViewProps) {
                   onClick={p.onSend}
                   disabled={p.thinking || !p.configured}
                   className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-yume-500 text-white shadow-lg shadow-yume-500/20 transition-all hover:bg-yume-400 active:scale-95 disabled:cursor-not-allowed disabled:opacity-40"
-                  title={
-                    p.chatBudgetLeft > 0 || p.chatBalance > 0
-                      ? t.chat.freeRepliesLine(
-                          chatCost,
-                          p.chatBudgetLeft,
-                          p.chatBudgetTotal,
-                          p.chatBalance,
-                        )
-                      : t.chat.quotaRenews
-                  }
+                  title={t.chat.freeRepliesLine(chatCost, 0, 0, p.chatBalance)}
                   aria-label={t.chat.freeSend}
                 >
                   <Send size={17} />
@@ -569,14 +558,7 @@ export function ConversationView(p: ConversationViewProps) {
               <div className="mt-1 flex items-center justify-between gap-3 px-1 text-[10px] text-graphite-600">
                 <span className="truncate">{t.chat.systemHint}</span>
                 <span className="shrink-0 font-medium text-graphite-500">
-                  {p.chatBudgetLeft > 0 || p.chatBalance > 0
-                    ? t.chat.freeRepliesLine(
-                        chatCost,
-                        p.chatBudgetLeft,
-                        p.chatBudgetTotal,
-                        p.chatBalance,
-                      )
-                    : t.chat.quotaRenews}
+                  {t.chat.freeRepliesLine(chatCost, 0, 0, p.chatBalance)}
                 </span>
               </div>
             </div>

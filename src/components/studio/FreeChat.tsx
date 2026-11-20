@@ -292,9 +292,7 @@ export default function FreeChat() {
         <MessageCircle size={16} className="text-yume-300" />
         <span className="text-sm font-semibold text-white">{t.studioChat.title}</span>
         <span className="text-[11px] text-graphite-500">
-          {chat.costLeft > 0 || chat.balance > 0
-            ? t.chat.freeLimitNote(chat.costLeft, chat.costTotal, chat.balance)
-            : t.chat.quotaRenews}
+          {t.chat.freeLimitNote(0, 0, chat.balance)}
         </span>
         <div className="ml-auto flex flex-wrap items-center gap-1.5">
           {/* На телефоне список чатов скрыт, поэтому «новый чат» — здесь */}
@@ -312,8 +310,6 @@ export default function FreeChat() {
             value={modelId}
             onChange={setModelId}
             plan={plan}
-            freeLeft={chat.costLeft}
-            freeTotal={chat.costTotal}
             chatBalance={chat.balance}
             hiddenAdult={hiddenAdult}
             disabled={!configured}
@@ -484,16 +480,7 @@ export default function FreeChat() {
               onClick={send}
               disabled={thinking || !configured}
               className="btn-primary shrink-0 disabled:opacity-50 disabled:cursor-not-allowed"
-              title={
-                chat.costLeft > 0 || chat.balance > 0
-                  ? t.chat.freeRepliesLine(
-                      perMessageKopecks,
-                      chat.costLeft,
-                      chat.costTotal,
-                      chat.balance,
-                    )
-                  : t.chat.quotaRenews
-              }
+              title={t.chat.freeRepliesLine(perMessageKopecks, 0, 0, chat.balance)}
             >
               <Send size={16} />
             </button>

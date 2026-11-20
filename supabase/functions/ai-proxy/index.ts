@@ -397,8 +397,8 @@ async function guardWalletBootstrap(
  * Токенное списание чата. Делается в ai-proxy, а не в клиенте: иначе прямой
  * POST в прокси получал бы ответ модели бесплатно. SQL резервирует верхнюю
  * оценку по входу и max_tokens, после ответа пересчитывает по `usage` и
- * возвращает разницу. Старый Y чата (chat_balance) ещё тратится: 1 Y = 200
- * копеек покрытия одной реплики.
+ * возвращает разницу. Дневного бюджета нет: списание идёт только из
+ * накопленного запаса Y чата, который копится подарком +1 Y в день.
  *
  * Админка (проверенный ADMIN_PASSWORD) не тратит кошелёк устройства.
  */
@@ -470,14 +470,15 @@ async function chargeChatMessage(
   const row = data as Record<string, unknown> | null;
   if (!row || row.ok !== true) {
     const need = Number(row?.need) || 0;
+    const needY = Math.ceil(need) / 100;
     return {
       ok: false,
       response: jsonResponse(
         {
           error:
             need > 0
-              ? "На сегодня бюджет чата закончился — завтра он снова полный. Эта модель в него не помещается."
-              : "Бюджет чата на сегодня исчерпан — завтра он снова полный.",
+              ? `Не хватает Y чата: нужно ещё ${needY.toFixed(2)} Y. Запас копится из подарка +1 Y в день.`
+              : "Запас Y чата пуст. Подарок +1 Y в день копится в запасе.",
           code: "insufficient_funds",
           need,
           wallet: row?.snapshot ?? null,
@@ -1558,7 +1559,7 @@ Deno.serve(async (req: Request) => {
       );
 
       // Резервируем ДО провайдера: даже прямой POST в прокси платный, и
-      // параллельные запросы не могут потратить больше дневного бюджета.
+      // параллельные запросы не могут потратить больше запаса Y чата.
       const reservedKopecks =
         chatKopecks(logProvider, apiId, promptEstimate, maxTokens) ?? 200;
       const charge = await chargeChatMessage(admin, req, isAdmin, reservedKopecks);

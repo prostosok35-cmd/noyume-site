@@ -2,13 +2,18 @@ export type DownloadResult = 'downloaded' | 'opened' | 'failed';
 
 function guessExtension(url: string): string {
   try {
-    const path = new URL(url).pathname;
-    const match = path.match(/\.(jpe?g|png|webp|gif|avif)$/i);
+    const path = new URL(pathLike(url)).pathname;
+    const match = path.match(/\.(jpe?g|png|webp|gif|avif|mp4|webm|mp3|wav|ogg)$/i);
     if (match) return match[0].toLowerCase();
   } catch {
     /* relative or invalid url — fall through to the default */
   }
   return '.jpg';
+}
+
+/** data:URI не парсится new URL на всех браузерах — отрезаем полезную часть. */
+function pathLike(url: string): string {
+  return url.startsWith('data:') ? url.slice(0, url.indexOf(';')) : url;
 }
 
 export function slugify(value: string): string {
@@ -26,11 +31,11 @@ export function buildFilename(base: string, index: number, url: string): string 
 }
 
 /**
- * Saves a remote image to the user's device.
- * Falls back to opening the image in a new tab when the host blocks CORS reads,
- * so a download is never silently swallowed.
+ * Saves a remote file (image, video or audio) to the user's device.
+ * Falls back to opening it in a new tab when the host blocks CORS reads, so a
+ * download is never silently swallowed. Data-URIs are fetched directly.
  */
-export async function downloadImage(url: string, filename: string): Promise<DownloadResult> {
+export async function downloadFile(url: string, filename: string): Promise<DownloadResult> {
   if (!url) return 'failed';
 
   try {
@@ -61,4 +66,16 @@ export async function downloadImage(url: string, filename: string): Promise<Down
       return 'failed';
     }
   }
+}
+
+/** Совместимость: старые вызовы скачивают картинку тем же путём. */
+export async function downloadImage(url: string, filename: string): Promise<DownloadResult> {
+  return downloadFile(url, filename);
+}
+
+export function mediaExtension(kind: 'image' | 'video' | 'audio', url: string): string {
+  const ext = guessExtension(url);
+  if (kind === 'image') return ['.jpg', '.jpeg', '.png', '.webp', '.gif', '.avif'].includes(ext) ? ext : '.png';
+  if (kind === 'video') return ['.mp4', '.webm'].includes(ext) ? ext : '.mp4';
+  return ['.mp3', '.wav', '.ogg'].includes(ext) ? ext : '.mp3';
 }

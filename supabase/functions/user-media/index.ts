@@ -45,7 +45,9 @@ const MAX_BYTES_PER_IP_DAY = 600 * 1024 * 1024;
 const MAX_FILES_GLOBAL_DAY = 1000;
 const MAX_BYTES_GLOBAL_DAY = 5 * 1024 * 1024 * 1024;
 const SAFE_COLUMNS =
-  "id, kind, mime_type, size_bytes, prompt, model_label, charged_y, created_at, expires_at";
+  "id, kind, mime_type, size_bytes, prompt, model_label, charged_y, created_at, expires_at, gallery_status, gallery_note, gallery_url, gallery_reviewed_at, is_adult";
+/** Предел заявок в галерею с одного устройства в сутки — против спама. */
+const MAX_GALLERY_REQUESTS_PER_DAY = 5;
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -218,7 +220,7 @@ Deno.serve(async (req: Request) => {
       if (!UUID_RE.test(fileId)) return errorResponse("Некорректный fileId", 400);
       const { data: rec, error: findError } = await admin
         .from("user_files")
-        .select("id, storage_path")
+        .select("id, storage_path, gallery_path")
         .eq("device_key", device)
         .eq("id", fileId)
         .maybeSingle();
@@ -229,6 +231,14 @@ Deno.serve(async (req: Request) => {
       } catch {
         /* объекта может уже не быть — строку всё равно убираем */
       }
+      // Если работа уже была одобрена — убираем и её публичную копию.
+      if (rec.gallery_path) {
+        try {
+          await r2Delete(rec.gallery_path);
+        } catch {
+          /* публичный объект мог быть удалён вручную */
+        }
+      }
       const { error } = await admin
         .from("user_files")
         .delete()
@@ -236,6 +246,86 @@ Deno.serve(async (req: Request) => {
         .eq("id", fileId);
       if (error) return errorResponse(error.message, 500);
       return jsonResponse({ success: true });
+    }
+
+    /**
+     * Заявка в публичную галерею. Сама работа остаётся приватной до
+     * одобрения админом: в общий список попадает только approved + gallery_url.
+     */
+    if (action === "gallery-request") {
+      const fileId = typeof body.fileId === "string" ? body.fileId : "";
+      if (!UUID_RE.test(fileId)) return errorResponse("Некорректный fileId", 400);
+      const { data: rec, error: findError } = await admin
+        .from("user_files")
+        .select("id, kind, prompt, gallery_status, gallery_url, expires_at, deleted_at")
+        .eq("device_key", device)
+        .eq("id", fileId)
+        .maybeSingle();
+      if (findError) return errorResponse(findError.message, 500);
+      if (!rec || rec.deleted_at) return errorResponse("Файл не найден", 404);
+      if (new Date(rec.expires_at).getTime() < Date.now()) {
+        return errorResponse("Файл уже истёк — сгенерируй заново", 410);
+      }
+      if (rec.gallery_status === "approved") {
+        return jsonResponse({ status: "approved", url: rec.gallery_url, note: null });
+      }
+      if (rec.gallery_status === "pending") {
+        return jsonResponse({ status: "pending", note: null });
+      }
+      if (String(rec.prompt ?? "").trim().length < 3) {
+        return errorResponse("Слишком короткое описание — модерация не сможет проверить работу", 400);
+      }
+
+      const since = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+      const { count, error: countError } = await admin
+        .from("user_files")
+        .select("id", { count: "exact", head: true })
+        .eq("device_key", device)
+        .gte("gallery_requested_at", since);
+      if (countError) return errorResponse(countError.message, 500);
+      if ((count ?? 0) >= MAX_GALLERY_REQUESTS_PER_DAY) {
+        return errorResponse("Слишком много заявок в галерею за сутки. Попробуй завтра.", 429);
+      }
+
+      const { error: updateError } = await admin
+        .from("user_files")
+        .update({
+          gallery_status: "pending",
+          gallery_requested_at: new Date().toISOString(),
+          gallery_reviewed_at: null,
+          gallery_note: null,
+        })
+        .eq("device_key", device)
+        .eq("id", fileId);
+      if (updateError) return errorResponse(updateError.message, 500);
+      return jsonResponse({ status: "pending", note: null });
+    }
+
+    /** Публичный список одобренных работ. 18+ — только по запросу adult=true. */
+    if (action === "gallery-list") {
+      const adult = body.adult === true;
+      let query = admin
+        .from("user_files")
+        .select("id, kind, prompt, model_label, gallery_url, is_adult, created_at")
+        .eq("gallery_status", "approved")
+        .is("deleted_at", null)
+        .not("gallery_url", "is", null)
+        .order("created_at", { ascending: false })
+        .limit(60);
+      if (!adult) query = query.eq("is_adult", false);
+      const { data, error } = await query;
+      if (error) return errorResponse(error.message, 500);
+      return jsonResponse(
+        (data ?? []).map((row) => ({
+          id: row.id,
+          kind: row.kind,
+          url: row.gallery_url,
+          prompt: row.prompt,
+          modelLabel: row.model_label,
+          isAdult: row.is_adult === true,
+          createdAt: row.created_at,
+        })),
+      );
     }
 
     if (action !== "upload") {
@@ -349,8 +439,11 @@ Deno.serve(async (req: Request) => {
         // Метаданные генерации клиент подделать не должен: это временный
         // пользовательский файл, а не квитанция об оплате. Списание уже
         // учтено в ai_request_log/wallet_* в момент генерации.
-        model_label: "",
+        // Метаданные нужны только для карточки галереи. Списание всё равно
+        // считается на сервере в момент генерации, а не по этим полям.
+        model_label: typeof body.modelLabel === "string" ? body.modelLabel.slice(0, 120) : "",
         charged_y: 0,
+        is_adult: body.adult === true,
         expires_at: expiresAt,
       })
       .select(SAFE_COLUMNS)
