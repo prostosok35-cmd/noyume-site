@@ -1,12 +1,8 @@
-import { useEffect, useMemo, useState } from 'react';
 import { ArrowRight, Heart, Images, Package, Gamepad2, Users, MessageCircle, Sparkles } from 'lucide-react';
 import { useRouter } from '@/router/Router';
 import { useLang } from '@/context/LanguageContext';
 import { useCatalog } from '@/context/CatalogContext';
 import { useAdultMode } from '@/context/AdultModeContext';
-import { subscribeGenerations, type GeneratedArt } from '@/data/generations';
-import { fetchPublicGallery } from '@/services/userFiles';
-import GeneratedArtCard from '@/components/GeneratedArtCard';
 import { projects } from '@/data/content';
 import ArtworkCard from '@/components/ArtworkCard';
 import PackCard from '@/components/PackCard';
@@ -19,50 +15,6 @@ export default function Home() {
   const { worlds, characters, packs, artworks } = useCatalog();
   const { adult } = useAdultMode();
   const visibleArtworks = artworks.filter((a) => !a.isAdult || adult);
-  const [generations, setGenerations] = useState<readonly GeneratedArt[]>([]);
-  const [community, setCommunity] = useState<readonly GeneratedArt[]>([]);
-
-  useEffect(() => subscribeGenerations(setGenerations), []);
-
-  // Публичная галерея: только работы, прошедшие ручную модерацию.
-  useEffect(() => {
-    let alive = true;
-    fetchPublicGallery(adult)
-      .then((items) => {
-        if (!alive) return;
-        setCommunity(
-          items.map((item) => ({
-            id: `gallery-${item.id}`,
-            prompt: item.prompt,
-            modelId: item.modelLabel || 'AI',
-            rating: item.isAdult ? 'adult' : 'sfw',
-            kind: item.kind,
-            imageUrl: item.url,
-            chargedY: 0,
-            createdAt: item.createdAt,
-            fromGallery: true,
-          })),
-        );
-      })
-      .catch(() => {
-        /* галерея недоступна — локальная лента всё равно работает */
-      });
-    return () => {
-      alive = false;
-    };
-  }, [adult]);
-
-  const feed = useMemo(() => {
-    const seen = new Set<string>();
-    return [...community, ...generations]
-      .filter((item) => {
-        if (seen.has(item.imageUrl)) return false;
-        seen.add(item.imageUrl);
-        return true;
-      })
-      .sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1))
-      .slice(0, 10);
-  }, [community, generations]);
 
   return (
     <div className="relative z-10">
@@ -371,35 +323,22 @@ export default function Home() {
         </div>
       </section>
 
-      {/* Fresh AI generations (ТЗ Т-4) — лента видна только если есть генерации */}
+      {/* Галерея AI-работ живёт в AnimeArt — здесь только вход в неё */}
       <section className="px-4 sm:px-6 lg:px-8 py-10">
         <div className="max-w-7xl mx-auto">
-          <div className="reveal flex items-end justify-between mb-8">
-            <div>
-              <h2 className="section-title">{t.feed.title}</h2>
-              <p className="mt-2 text-graphite-300">{t.feed.sub}</p>
+          <div className="reveal card p-6 sm:p-8 flex flex-col sm:flex-row sm:items-center gap-5">
+            <div className="inline-flex p-3 rounded-2xl bg-yume-500/15 border border-yume-400/20 shrink-0">
+              <Images size={22} className="text-yume-400" />
             </div>
-            <button onClick={() => navigate('generate')} className="btn-outline shrink-0">
-              <Sparkles size={16} />
-              {t.nav.generate}
+            <div className="min-w-0 flex-1">
+              <h2 className="section-title">{t.feed.title}</h2>
+              <p className="mt-1 text-sm text-graphite-300">{t.feed.homeCta}</p>
+            </div>
+            <button onClick={() => navigate('animeart')} className="btn-primary shrink-0">
+              {t.feed.openGallery}
+              <ArrowRight size={16} />
             </button>
           </div>
-          {feed.length > 0 ? (
-            <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-5 gap-3">
-              {feed.map((art) => (
-                <GeneratedArtCard key={art.id} art={art} />
-              ))}
-            </div>
-          ) : (
-            <div className="rounded-2xl border border-dashed border-white/15 p-10 text-center text-graphite-400">
-              <button
-                onClick={() => navigate('generate')}
-                className="text-yume-300 hover:text-yume-200 font-medium"
-              >
-                {t.feed.empty}
-              </button>
-            </div>
-          )}
         </div>
       </section>
 

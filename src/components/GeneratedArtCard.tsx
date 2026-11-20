@@ -1,5 +1,4 @@
-import { AudioLines, Download, Image as ImageIcon, Wand2 } from 'lucide-react';
-import { useRouter } from '@/router/Router';
+import { AudioLines, Download, Image as ImageIcon } from 'lucide-react';
 import { useLang } from '@/context/LanguageContext';
 import { useAdultMode } from '@/context/AdultModeContext';
 import type { GeneratedArt } from '@/data/generations';
@@ -9,10 +8,9 @@ interface GeneratedArtCardProps {
   art: GeneratedArt;
 }
 
-/** Карточка в ленте генераций (ТЗ Т-4): «Сделать так же» = префилл модели в студию. */
+/** Карточка работы в ленте: просмотр и скачивание файла. */
 export default function GeneratedArtCard({ art }: GeneratedArtCardProps) {
   const { t } = useLang();
-  const { navigate } = useRouter();
   const { adult } = useAdultMode();
 
   const download = () => {
@@ -82,13 +80,6 @@ export default function GeneratedArtCard({ art }: GeneratedArtCardProps) {
             {t.gen.download}
           </button>
         </div>
-        <button
-          onClick={() => navigate('generate', { model: art.modelId })}
-          className="mt-1.5 inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold bg-yume-500/20 text-yume-200 hover:bg-yume-500/30 transition-colors"
-        >
-          <Wand2 size={12} />
-          {t.feed.remake}
-        </button>
       </div>
     </div>
   );
