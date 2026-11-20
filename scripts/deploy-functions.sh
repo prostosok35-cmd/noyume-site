@@ -35,4 +35,9 @@ npx supabase functions deploy user-media \
   --project-ref "$PROJECT_REF" \
   --use-api --no-verify-jwt --yes
 
+echo "==> Deploy user-media-cleanup"
+npx supabase functions deploy user-media-cleanup \
+  --project-ref "$PROJECT_REF" \
+  --use-api --no-verify-jwt --yes
+
 echo "==> Готово. Секреты: AI_API_KEY / VIBECODE_API_KEY, OFOX_API_KEY, PROBLEMBO_API_TOKEN, ALLOWED_ORIGINS, ADMIN_PASSWORD."
