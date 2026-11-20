@@ -18,6 +18,25 @@ NoYume — сайт аниме-контента (персонажи, миры, �
 - Портфолио на apex `noyume.ru` — отдельная задача после запуска сайта.
 
 ## Сделано
+- 20.11.2026 — чат без суточного бюджета и галерея через модерацию.
+  Free обещал в интерфейсе 0.50 Y в день, а начислял 1 Y и резал траты
+  дневным бюджетом 50 копеек: остаток не переносился. Миграция
+  `20261120120000_chat_no_daily_budget.sql` убирает дневную квоту:
+  `wallet_chat_reserve/settle/refund` работают только с накопленным
+  `chat_balance_kopecks`, `wallet_claim` даёт 1 Y чата без потолка,
+  `wallet_snapshot` отдаёт нули в `cost*`/`day*`. Проверено в живой БД:
+  7 Y + подарок → 8 Y, `costTotal = 0`, списание идёт из запаса.
+  Галерея: `20261120121000_gallery_moderation.sql` (`gallery_status`,
+  `gallery_url`, `gallery_path`, `gallery_note`, `is_adult`), в `user-media`
+  добавлены `gallery-request` (лимит 5 заявок в сутки) и `gallery-list`,
+  в `admin-api` — `gallery-list` и `gallery-review`; одобренная работа
+  копируется в публичный R2, до одобрения файл приватный. В админке раздел
+  «Gallery moderation». Генерации получили скачивание картинки, видео и
+  аудио. Миграции применены к живой БД, коммит `1e1b63b` в `main`.
+  Edge-functions и сайт ещё не задеплоены: в облачной песочнице нет
+  `SUPABASE_ACCESS_TOKEN` и `CLOUDFLARE_API_TOKEN` — нужен запуск
+  `bash scripts/deploy-functions.sh` и `npm run deploy` локально либо
+  секреты в Settings → Project settings → Secrets.
 - 19.11.2026 — security-правки после аудита. Welcome нового кошелька снижен
   с 20 до 7 Y чата (`20261119190000_welcome_chat_seven.sql`): новый ключ
   больше не даёт 20 ₽ и совпадает с потолком подарка на Free. Ключ
