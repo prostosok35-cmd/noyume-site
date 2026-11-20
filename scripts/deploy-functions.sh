@@ -6,9 +6,8 @@ set -euo pipefail
 PROJECT_REF="mglifhhiemuvbiwjjkdj"
 
 if [ -z "${SUPABASE_ACCESS_TOKEN:-}" ]; then
-  echo "ОШИБКА: выставь SUPABASE_ACCESS_TOKEN=sbp_... и перезапусти скрипт."
-  echo "Токен: https://supabase.com/dashboard/account/tokens → Create new token"
-  exit 1
+  echo "SUPABASE_ACCESS_TOKEN не задан — использую сохранённый вход Supabase CLI."
+  echo "Если вход не выполнен: npx supabase login (или токен из https://supabase.com/dashboard/account/tokens)"
 fi
 
 echo "==> Deploy admin-api"
