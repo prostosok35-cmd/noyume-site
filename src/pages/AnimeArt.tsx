@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Children, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Check, Download, Loader2, Package, Search, Sparkles, X } from 'lucide-react';
 import type { Artwork, Pack } from '@/data/content';
 import { useRouter } from '@/router/Router';
@@ -53,6 +53,24 @@ function buildMixedFeed(artStream: FeedItem[], packStream: PackFeedItem[]): Feed
   return out;
 }
 
+/**
+ * Две карточки в ряд. Правая колонка сдвинута вниз, поэтому карточки идут
+ * ступенями, а не ровными рядами «по линейке».
+ */
+function StaggeredFeed({ children }: { children: ReactNode }) {
+  const items = Children.toArray(children);
+  return (
+    <div className="mx-auto grid max-w-5xl grid-cols-2 items-start gap-3 sm:gap-4">
+      <div className="flex min-w-0 flex-col gap-3 sm:gap-4">
+        {items.filter((_, index) => index % 2 === 0)}
+      </div>
+      <div className="mt-8 flex min-w-0 flex-col gap-3 sm:mt-16 sm:gap-4">
+        {items.filter((_, index) => index % 2 === 1)}
+      </div>
+    </div>
+  );
+}
+
 interface PackGalleryCardProps {
   pack: Pack;
   label: string;
@@ -93,14 +111,14 @@ function PackGalleryCard({ pack, label, characterName, onOpen }: PackGalleryCard
     <article className="group overflow-hidden rounded-2xl border border-white/10 bg-graphite-900/60 transition-colors hover:border-yume-400/30">
       <button
         onClick={onOpen}
-        className="relative block aspect-[4/3] w-full overflow-hidden text-left"
+        className="relative block w-full overflow-hidden bg-graphite-950/50 text-left"
         aria-label={`${label} — ${t.animeart.packOpen}`}
       >
         <SmartImage
           src={pack.cover}
           alt={label}
           fallbackLabel={label}
-          className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-[1.04]"
+          className="block h-auto min-h-[160px] max-h-[80vh] w-full object-contain"
         />
         <div className="absolute inset-0 bg-gradient-to-t from-graphite-950/90 via-graphite-950/10 to-transparent" />
         <span className="absolute left-2.5 top-2.5 rounded-md border border-white/10 bg-graphite-950/75 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-graphite-300 backdrop-blur-sm">
@@ -322,6 +340,7 @@ export default function AnimeArt() {
       return (
         <ArtworkCard
           artwork={item.work}
+          fullImage
           onClick={() => navigate('artwork-detail', { id: item.work.id })}
         />
       );
@@ -335,9 +354,6 @@ export default function AnimeArt() {
       />
     );
   };
-
-  const masonryClass =
-    'columns-2 md:columns-3 lg:columns-4 xl:columns-5 [column-fill:_balance] gap-3 sm:gap-4';
 
   const emptyText = q
     ? t.animeart.nothingFound
@@ -426,33 +442,29 @@ export default function AnimeArt() {
 
         {filter === 'All' &&
           (mixedItems.length > 0 ? (
-            <div className={masonryClass}>
+            <StaggeredFeed>
               {mixedItems.map((item) => (
-                <div key={item.key} className="break-inside-avoid mb-3 sm:mb-4">
-                  {renderItem(item)}
-                </div>
+                <div key={item.key}>{renderItem(item)}</div>
               ))}
-            </div>
+            </StaggeredFeed>
           ) : (
             emptyBlock
           ))}
 
         {filter === 'AI' &&
           (filteredAi.length > 0 ? (
-            <div className={masonryClass}>
+            <StaggeredFeed>
               {filteredAi.map((art) => (
-                <div key={art.id} className="break-inside-avoid mb-3 sm:mb-4">
-                  <GeneratedArtCard art={art} />
-                </div>
+                <GeneratedArtCard key={art.id} art={art} />
               ))}
-            </div>
+            </StaggeredFeed>
           ) : (
             emptyBlock
           ))}
 
         {filter === 'Packs' &&
           (filteredPacks.length > 0 ? (
-            <div className="grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-4">
+            <StaggeredFeed>
               {filteredPacks.map((pack) => (
                 <PackGalleryCard
                   key={pack.id}
@@ -462,23 +474,23 @@ export default function AnimeArt() {
                   onOpen={() => navigate('pack-detail', { id: pack.id })}
                 />
               ))}
-            </div>
+            </StaggeredFeed>
           ) : (
             emptyBlock
           ))}
 
         {filter === 'Characters' &&
           (filteredCharacters.length > 0 ? (
-            <div className={masonryClass}>
+            <StaggeredFeed>
               {filteredCharacters.map((art) => (
-                <div key={art.id} className="break-inside-avoid mb-3 sm:mb-4">
-                  <ArtworkCard
-                    artwork={art}
-                    onClick={() => navigate('artwork-detail', { id: art.id })}
-                  />
-                </div>
+                <ArtworkCard
+                  key={art.id}
+                  artwork={art}
+                  fullImage
+                  onClick={() => navigate('artwork-detail', { id: art.id })}
+                />
               ))}
-            </div>
+            </StaggeredFeed>
           ) : (
             !loading && emptyBlock
           ))}

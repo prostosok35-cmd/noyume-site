@@ -7,19 +7,22 @@ import SmartImage from './SmartImage';
 interface ArtworkCardProps {
   artwork: Artwork;
   onClick?: () => void;
+  /** Показать картинку целиком, без обрезки под фиксированную пропорцию. */
+  fullImage?: boolean;
 }
 
-export default function ArtworkCard({ artwork, onClick }: ArtworkCardProps) {
+export default function ArtworkCard({ artwork, onClick, fullImage = false }: ArtworkCardProps) {
   const { t } = useLang();
   const { adult } = useAdultMode();
   // Превью 18+ пака не показываем в общей ленте без взрослого режима.
   if (artwork.isAdult && !adult) return null;
-  const aspectClass =
-    artwork.aspect === 'portrait'
-      ? 'aspect-[3/4]'
-      : artwork.aspect === 'landscape'
-      ? 'aspect-[16/10]'
-      : 'aspect-square';
+  const aspectClass = fullImage
+    ? 'bg-graphite-950/50'
+    : artwork.aspect === 'portrait'
+    ? 'aspect-[3/4]'
+    : artwork.aspect === 'landscape'
+    ? 'aspect-[16/10]'
+    : 'aspect-square';
 
   return (
     <button
@@ -31,7 +34,11 @@ export default function ArtworkCard({ artwork, onClick }: ArtworkCardProps) {
           src={artwork.image}
           alt={artwork.title}
           fallbackLabel={artwork.title}
-          className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-[1.04]"
+          className={
+            fullImage
+              ? 'block h-auto min-h-[160px] max-h-[80vh] w-full object-contain'
+              : 'w-full h-full object-cover transition-transform duration-500 group-hover:scale-[1.04]'
+          }
         />
         <div className="absolute inset-0 bg-gradient-to-t from-graphite-950/85 via-graphite-950/10 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300" />
 

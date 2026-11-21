@@ -31,13 +31,13 @@ export default function GeneratedArtCard({ art }: GeneratedArtCardProps) {
         <img
           src={art.imageUrl}
           alt={art.prompt}
-          className="aspect-square w-full object-cover"
+          className="block h-auto min-h-[160px] max-h-[80vh] w-full bg-graphite-950/40 object-contain"
           loading="lazy"
         />
       ) : art.kind === 'video' ? (
         <video
           src={art.imageUrl}
-          className="aspect-square w-full object-cover"
+          className="block h-auto min-h-[160px] max-h-[80vh] w-full bg-black object-contain"
           muted
           loop
           playsInline
@@ -45,7 +45,7 @@ export default function GeneratedArtCard({ art }: GeneratedArtCardProps) {
           preload="metadata"
         />
       ) : (
-        <div className="flex aspect-square w-full flex-col items-center justify-center gap-3 bg-graphite-950/80 px-4 text-center">
+        <div className="flex min-h-[200px] w-full flex-col items-center justify-center gap-3 bg-graphite-950/80 px-4 pb-14 pt-6 text-center">
           <AudioLines size={36} className="text-yume-300" />
           <p className="line-clamp-2 text-xs text-graphite-300">{art.prompt}</p>
           <audio src={art.imageUrl} controls className="w-full" preload="metadata" />
