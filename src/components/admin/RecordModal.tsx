@@ -121,8 +121,8 @@ export default function RecordModal({ title, fields, initial, onSave, onClose }:
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
-      <div className="w-full max-w-lg max-h-[90vh] overflow-y-auto card p-6">
+    <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto overscroll-contain bg-black/60 p-4 backdrop-blur-sm">
+      <div className="card my-auto max-h-[calc(100dvh-2rem)] w-full max-w-lg overflow-y-auto p-6">
         <div className="flex items-center justify-between mb-4">
           <h2 className="font-display text-lg font-bold text-white">{title}</h2>
           <button onClick={onClose} className="text-graphite-400 hover:text-white transition-colors">
@@ -309,8 +309,8 @@ export function ConfirmDelete({
   onCancel: () => void;
 }) {
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
-      <div className="w-full max-w-sm card p-6">
+    <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto overscroll-contain bg-black/60 p-4 backdrop-blur-sm">
+      <div className="card my-auto w-full max-w-sm p-6">
         <p className="text-graphite-200 mb-4">{message}</p>
         <div className="flex gap-3">
           <button onClick={onCancel} className="btn-outline flex-1">

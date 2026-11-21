@@ -506,6 +506,27 @@ function setCharActive(charId: string, convKey: string): void {
   }
 }
 
+/** id персонажа из ключа диалога: `c:<id>` или `c:<id>:<uuid>`. */
+export function characterIdFromKey(convKey: string): string | null {
+  if (!convKey.startsWith(CHAR_PREFIX)) return null;
+  const rest = convKey.slice(CHAR_PREFIX.length);
+  const colon = rest.indexOf(':');
+  return colon === -1 ? rest : rest.slice(0, colon);
+}
+
+/**
+ * Все диалоги со всеми персонажами, свежие сверху — для сайдбара-мессенджера.
+ * Диалоги без персонажа (свободный чат студии) сюда не попадают.
+ */
+export function listAllCharacterConversations(): (ConversationMeta & { charId: string })[] {
+  return listConversations()
+    .map((meta) => {
+      const charId = characterIdFromKey(meta.key);
+      return charId ? { ...meta, charId } : null;
+    })
+    .filter((row): row is ConversationMeta & { charId: string } => row !== null);
+}
+
 /** Все диалоги этого персонажа, свежие сверху. */
 export function listCharacterConversations(charId: string): ConversationMeta[] {
   const prefix = `${CHAR_PREFIX}${charId}`;

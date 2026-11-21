@@ -171,7 +171,7 @@ export default function Navbar({ onOpenAppearance }: NavbarProps) {
           containing block для fixed, иначе меню обрезается по навбару */}
       {mobileOpen && createPortal(
         <div
-          className="fixed inset-0 z-30 md:hidden bg-graphite-950/95 backdrop-blur-md pt-16 animate-fade-in"
+          className="fixed inset-0 z-30 overflow-y-auto overscroll-contain bg-graphite-950/95 pt-16 backdrop-blur-md animate-fade-in md:hidden"
           onClick={() => setMobileOpen(false)}
         >
           <div

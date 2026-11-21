@@ -199,11 +199,11 @@ export default function CharacterPage({ characterId }: CharacterPageProps) {
       {/* Demo checkout dialog — scoped to the selected collection */}
       {checkoutCollection && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-graphite-950/70 backdrop-blur-sm animate-fade-in"
+          className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto overscroll-contain bg-graphite-950/70 p-4 backdrop-blur-sm animate-fade-in"
           onClick={() => setCheckoutCollectionId(null)}
         >
           <div
-            className="card p-6 max-w-sm w-full"
+            className="card my-auto w-full max-w-sm p-6"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between mb-4">

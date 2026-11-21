@@ -21,6 +21,7 @@ import {
   hasCharacterConversations,
   historyAfterSummary,
   isAiConfigured,
+  listAllCharacterConversations,
   listCharacterConversations,
   loadConversation,
   maybeCompactConversation,
@@ -40,7 +41,7 @@ import { isTransientError, providerErrorMessage } from '@/services/providerError
 import { loadWithQuietRetry } from '@/services/silentRetry';
 import { RosterCard, RosterEmpty, RosterSkeletonGrid } from '@/components/chat/RosterCard';
 import { ProfileView } from '@/components/chat/ProfileView';
-import { ConversationView } from '@/components/chat/ConversationView';
+import { ConversationView, type ChatThread } from '@/components/chat/ConversationView';
 
 function msg(role: 'user' | 'assistant', content: string): StoredChat['messages'][number] {
   return { id: crypto.randomUUID(), role, content, at: new Date().toISOString() };
@@ -414,6 +415,20 @@ export default function Chat() {
   }
 
   if (view.kind === 'conversation') {
+    // Сайдбар — как в мессенджере: все диалоги со всеми персонажами, свежие
+    // сверху. Текущего персонажа добавляем в карту отдельно: если ростер не
+    // догрузился, его собственные чаты всё равно должны быть в списке.
+    const characterById = new Map(characters.map((c) => [c.id, c]));
+    characterById.set(view.character.id, view.character);
+    const threads: ChatThread[] = [];
+    for (const meta of listAllCharacterConversations()) {
+      const character = characterById.get(meta.charId);
+      // Персонажа удалили из каталога — диалог открыть не с кем.
+      if (!character) continue;
+      // 18+ персонаж без взрослого режима не показываем, как и в ленте.
+      if (character.category === 'adult' && !adult && character.id !== view.character.id) continue;
+      threads.push({ ...meta, character });
+    }
     // Показываем и закрытые тарифом модели: в меню у них замок с названием
     // подписки. 18+ по-прежнему скрыты без взрослого режима.
     const visibleModels = models.filter((m) => m.rating === 'sfw' || adult);
@@ -422,10 +437,13 @@ export default function Chat() {
     return (
       <ConversationView
         active={view.character}
-        conversations={listCharacterConversations(view.character.id)}
+        conversations={threads}
         currentKey={convKey}
         onNewChat={() => startNewCharConversation(view.character)}
-        onSwitch={(key) => switchCharConv(view.character, key)}
+        onSwitch={(key) => {
+          const thread = threads.find((x) => x.key === key);
+          if (thread) switchCharConv(thread.character, key);
+        }}
         onErrorDismiss={() => setError(null)}
         messages={messages}
         thinking={thinking}

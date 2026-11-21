@@ -52,12 +52,12 @@ export default function AgeGate() {
 
   return (
     <div
-      className="fixed inset-0 z-[70] flex items-center justify-center bg-graphite-950/85 backdrop-blur-md p-4 animate-fade-in"
+      className="fixed inset-0 z-[70] flex items-center justify-center overflow-y-auto overscroll-contain bg-graphite-950/85 p-4 backdrop-blur-md animate-fade-in"
       role="dialog"
       aria-modal="true"
       aria-labelledby="age-gate-title"
     >
-      <div className="w-full max-w-md rounded-2xl border border-white/10 bg-graphite-900 p-6 shadow-2xl">
+      <div className="my-auto w-full max-w-md rounded-2xl border border-white/10 bg-graphite-900 p-6 shadow-2xl">
         <div className="flex items-center gap-3 mb-2">
           <span className="w-11 h-11 rounded-full bg-yume-500/15 border border-yume-400/30 flex items-center justify-center shrink-0">
             <ShieldCheck size={22} className="text-yume-300" />

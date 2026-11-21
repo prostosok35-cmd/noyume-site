@@ -19,10 +19,15 @@ import type { ClaimState } from '@/context/YumeContext';
 import type { ConversationMeta, StoredChat } from '@/services/aiChat';
 import type { ChatCharacterRow } from '@/utils/admin';
 
+/** Строка левого списка: диалог вместе со своим персонажем. */
+export interface ChatThread extends ConversationMeta {
+  character: ChatCharacterRow;
+}
+
 export interface ConversationViewProps {
   active: ChatCharacterRow; // диалог всегда с персонажем
-  /** Все диалоги с этим персонажем (сайдбар), свежие сверху. */
-  conversations: ConversationMeta[];
+  /** Все диалоги со всеми персонажами (сайдбар-мессенджер), свежие сверху. */
+  conversations: ChatThread[];
   /** Ключ активного диалога (для переключения). */
   currentKey: string;
   /** Создать новый диалог с этим же персонажем. */
@@ -213,7 +218,7 @@ export function ConversationView(p: ConversationViewProps) {
   /** Список диалогов — один и тот же в сайдбаре на десктопе и в панели на телефоне. */
   const chatItems =
     p.conversations.length === 0 ? (
-      <p className="px-2 py-4 text-xs text-graphite-500">{t.chat.noMessages}</p>
+      <p className="px-2 py-4 text-xs text-graphite-500">{t.chat.noChats}</p>
     ) : (
       p.conversations.map((c) => {
         const active = c.key === p.currentKey;
@@ -234,27 +239,34 @@ export function ConversationView(p: ConversationViewProps) {
           >
             <div className="h-10 w-10 shrink-0 overflow-hidden rounded-full border border-white/10">
               <SmartImage
-                src={p.active.avatar_url ?? ''}
-                alt={p.active.name}
-                fallbackLabel={p.active.name}
+                src={c.character.avatar_url ?? ''}
+                alt={c.character.name}
+                fallbackLabel={c.character.name}
                 className="h-full w-full object-cover"
               />
             </div>
             <div className="min-w-0 flex-1">
               <div className="flex items-baseline justify-between gap-2">
                 <span
-                  className={`truncate text-sm ${
-                    active ? 'font-semibold text-white' : 'font-medium text-graphite-200'
+                  className={`truncate text-[10px] font-medium ${
+                    active ? 'text-yume-200/80' : 'text-graphite-400'
                   }`}
                 >
-                  {c.title || t.chat.newChat}
+                  {c.character.name}
                 </span>
                 <span className="shrink-0 text-[10px] text-graphite-600">
                   {conversationTime(c.updatedAt)}
                 </span>
               </div>
               <p
-                className={`mt-0.5 truncate text-[11px] ${
+                className={`mt-0.5 truncate text-[13px] ${
+                  active ? 'font-semibold text-white' : 'font-medium text-graphite-200'
+                }`}
+              >
+                {c.title || t.chat.newChat}
+              </p>
+              <p
+                className={`mt-0.5 truncate text-[10px] ${
                   active ? 'text-yume-200/70' : 'text-graphite-500'
                 }`}
               >
@@ -603,9 +615,7 @@ export function ConversationView(p: ConversationViewProps) {
                   <p className="truncate font-display text-lg font-bold leading-none text-white">
                     {t.chat.chatsList}
                   </p>
-                  <p className="mt-1 truncate text-[11px] text-graphite-500">
-                    {p.active.name}
-                  </p>
+                  <p className="mt-1 truncate text-[11px] text-graphite-500">NoYume</p>
                 </div>
                 <button
                   onClick={() => setChatsOpen(false)}
@@ -643,8 +653,8 @@ export function ConversationView(p: ConversationViewProps) {
         )}
 
       {p.clearing && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm">
-          <div className="w-full max-w-sm rounded-2xl border border-white/10 bg-graphite-900 p-6">
+        <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto overscroll-contain bg-black/60 p-4 backdrop-blur-sm">
+          <div className="my-auto w-full max-w-sm rounded-2xl border border-white/10 bg-graphite-900 p-6">
             <p className="mb-4 text-graphite-200">{t.chat.clearChatConfirm}</p>
             <div className="flex gap-3">
               <button onClick={p.onClearCancel} className="btn-outline flex-1">
