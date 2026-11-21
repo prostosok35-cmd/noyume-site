@@ -348,6 +348,23 @@
       animation: none;
     }
   }
+  /* Чат: список чатов на телефоне выезжает слева. */
+  @keyframes chat-drawer-in {
+    from {
+      transform: translateX(-100%);
+    }
+    to {
+      transform: translateX(0);
+    }
+  }
+  .chat-drawer-in {
+    animation: chat-drawer-in 0.22s cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .chat-drawer-in {
+      animation: none;
+    }
+  }
   /* Чат: обои мессенджера — едва заметная сетка и два цветных пятна. */
   .chat-wallpaper {
     background-image:

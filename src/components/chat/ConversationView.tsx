@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ArrowLeft,
   Gift,
@@ -6,6 +7,7 @@ import {
   Plus,
   Send,
   Trash2,
+  X,
 } from 'lucide-react';
 import { useLang } from '@/context/LanguageContext';
 import SmartImage from '@/components/SmartImage';
@@ -86,6 +88,8 @@ export function ConversationView(p: ConversationViewProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const [claiming, setClaiming] = useState(false);
+  /** Мобильный список чатов: выезжает слева по кнопке, а не строкой сверху. */
+  const [chatsOpen, setChatsOpen] = useState(false);
 
   const locale = lang === 'ru' ? 'ru-RU' : 'en-US';
   const dayKey = (d: Date) => `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
@@ -186,6 +190,82 @@ export function ConversationView(p: ConversationViewProps) {
     return () => window.removeEventListener('keydown', onKey);
   }, [p.clearing, p.onClearCancel]);
 
+  // Список чатов на телефоне: фон не скроллится, Esc закрывает панель.
+  useEffect(() => {
+    if (!chatsOpen) return;
+    const previous = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setChatsOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => {
+      document.body.style.overflow = previous;
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [chatsOpen]);
+
+  // Переключили чат — панель больше не нужна.
+  useEffect(() => {
+    setChatsOpen(false);
+  }, [p.currentKey]);
+
+  /** Список диалогов — один и тот же в сайдбаре на десктопе и в панели на телефоне. */
+  const chatItems =
+    p.conversations.length === 0 ? (
+      <p className="px-2 py-4 text-xs text-graphite-500">{t.chat.noMessages}</p>
+    ) : (
+      p.conversations.map((c) => {
+        const active = c.key === p.currentKey;
+        return (
+          <button
+            key={c.key}
+            onClick={() => {
+              if (active) return;
+              p.onSwitch(c.key);
+              setChatsOpen(false);
+            }}
+            disabled={active}
+            className={`mb-0.5 flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left transition-colors ${
+              active
+                ? 'border border-yume-400/25 bg-yume-500/15'
+                : 'border border-transparent hover:bg-white/5'
+            }`}
+          >
+            <div className="h-10 w-10 shrink-0 overflow-hidden rounded-full border border-white/10">
+              <SmartImage
+                src={p.active.avatar_url ?? ''}
+                alt={p.active.name}
+                fallbackLabel={p.active.name}
+                className="h-full w-full object-cover"
+              />
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="flex items-baseline justify-between gap-2">
+                <span
+                  className={`truncate text-sm ${
+                    active ? 'font-semibold text-white' : 'font-medium text-graphite-200'
+                  }`}
+                >
+                  {c.title || t.chat.newChat}
+                </span>
+                <span className="shrink-0 text-[10px] text-graphite-600">
+                  {conversationTime(c.updatedAt)}
+                </span>
+              </div>
+              <p
+                className={`mt-0.5 truncate text-[11px] ${
+                  active ? 'text-yume-200/70' : 'text-graphite-500'
+                }`}
+              >
+                {c.lastMessage || t.chat.noMessages}
+              </p>
+            </div>
+          </button>
+        );
+      })
+    );
+
   return (
     <div className="relative z-10 flex h-full flex-col overflow-hidden bg-graphite-950 px-2 pb-2 pt-16 sm:px-4 lg:px-6">
       <div className="mx-auto h-full min-h-0 w-full max-w-6xl">
@@ -238,55 +318,7 @@ export function ConversationView(p: ConversationViewProps) {
               <p className="px-2 pb-1.5 text-[10px] font-bold uppercase tracking-wider text-graphite-600">
                 {t.chat.chatsList}
               </p>
-              {p.conversations.length === 0 ? (
-                <p className="px-2 py-4 text-xs text-graphite-500">{t.chat.noMessages}</p>
-              ) : (
-                p.conversations.map((c) => {
-                  const active = c.key === p.currentKey;
-                  return (
-                    <button
-                      key={c.key}
-                      onClick={() => !active && p.onSwitch(c.key)}
-                      disabled={active}
-                      className={`mb-0.5 flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left transition-colors ${
-                        active
-                          ? 'border border-yume-400/25 bg-yume-500/15'
-                          : 'border border-transparent hover:bg-white/5'
-                      }`}
-                    >
-                      <div className="h-10 w-10 shrink-0 overflow-hidden rounded-full border border-white/10">
-                        <SmartImage
-                          src={p.active.avatar_url ?? ''}
-                          alt={p.active.name}
-                          fallbackLabel={p.active.name}
-                          className="h-full w-full object-cover"
-                        />
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-baseline justify-between gap-2">
-                          <span
-                            className={`truncate text-sm ${
-                              active ? 'font-semibold text-white' : 'font-medium text-graphite-200'
-                            }`}
-                          >
-                            {c.title || t.chat.newChat}
-                          </span>
-                          <span className="shrink-0 text-[10px] text-graphite-600">
-                            {conversationTime(c.updatedAt)}
-                          </span>
-                        </div>
-                        <p
-                          className={`mt-0.5 truncate text-[11px] ${
-                            active ? 'text-yume-200/70' : 'text-graphite-500'
-                          }`}
-                        >
-                          {c.lastMessage || t.chat.noMessages}
-                        </p>
-                      </div>
-                    </button>
-                  );
-                })
-              )}
+              {chatItems}
             </div>
 
             <div className="shrink-0 border-t border-white/5 px-4 py-3">
@@ -327,6 +359,19 @@ export function ConversationView(p: ConversationViewProps) {
                 </p>
               </div>
               <div className="flex shrink-0 items-center gap-1">
+                <button
+                  onClick={() => setChatsOpen(true)}
+                  className="relative rounded-lg p-2 text-graphite-300 transition-colors hover:bg-white/5 hover:text-white lg:hidden"
+                  title={t.chat.chatsList}
+                  aria-label={t.chat.chatsList}
+                >
+                  <MessageCircle size={18} />
+                  {p.conversations.length > 0 && (
+                    <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-yume-500 px-1 text-[9px] font-bold leading-none text-white">
+                      {p.conversations.length}
+                    </span>
+                  )}
+                </button>
                 {p.canClear && (
                   <button
                     onClick={p.onClearRequest}
@@ -368,29 +413,6 @@ export function ConversationView(p: ConversationViewProps) {
                 {t.chat.freeLimitNote(p.chatBudgetLeft, p.chatBudgetTotal, p.chatBalance)}
               </span>
             </div>
-
-            {/* На мобильном — быстрый переход между чатами */}
-            {p.conversations.length > 1 && (
-              <div className="scroll-rail flex shrink-0 gap-1.5 border-b border-white/5 px-3 py-1.5 lg:hidden">
-                {p.conversations.map((c, i) => {
-                  const active = c.key === p.currentKey;
-                  return (
-                    <button
-                      key={c.key}
-                      onClick={() => !active && p.onSwitch(c.key)}
-                      disabled={active}
-                      className={`shrink-0 rounded-full border px-2.5 py-1 text-[10px] font-medium transition-colors ${
-                        active
-                          ? 'border-yume-400/40 bg-yume-500/15 text-yume-100'
-                          : 'border-white/10 text-graphite-400'
-                      }`}
-                    >
-                      {c.title || `${t.chat.newChat} ${i + 1}`}
-                    </button>
-                  );
-                })}
-              </div>
-            )}
 
             {p.claim.ready && (
               <button
@@ -565,6 +587,60 @@ export function ConversationView(p: ConversationViewProps) {
           </section>
         </div>
       </div>
+
+      {/* Список чатов на телефоне: выезжает слева по кнопке в шапке. */}
+      {chatsOpen &&
+        createPortal(
+          <div className="fixed inset-0 z-[80] lg:hidden">
+            <div
+              className="chat-menu-overlay absolute inset-0 bg-black/60 backdrop-blur-[2px]"
+              onClick={() => setChatsOpen(false)}
+              aria-hidden
+            />
+            <aside className="chat-drawer-in absolute inset-y-0 left-0 flex w-[86%] max-w-xs flex-col border-r border-white/10 bg-graphite-900 shadow-2xl shadow-black/50">
+              <div className="flex shrink-0 items-center justify-between gap-2 border-b border-white/5 px-4 py-3">
+                <div className="min-w-0">
+                  <p className="truncate font-display text-lg font-bold leading-none text-white">
+                    {t.chat.chatsList}
+                  </p>
+                  <p className="mt-1 truncate text-[11px] text-graphite-500">
+                    {p.active.name}
+                  </p>
+                </div>
+                <button
+                  onClick={() => setChatsOpen(false)}
+                  aria-label={t.chat.closeMenu}
+                  className="shrink-0 rounded-lg p-2 text-graphite-400 transition-colors hover:bg-white/5 hover:text-white"
+                >
+                  <X size={18} />
+                </button>
+              </div>
+
+              <div className="shrink-0 px-3 py-2">
+                <button
+                  onClick={() => {
+                    setChatsOpen(false);
+                    p.onNewChat();
+                  }}
+                  className="flex w-full items-center justify-center gap-2 rounded-xl border border-yume-400/30 bg-yume-500/10 px-3 py-2 text-sm font-semibold text-yume-100 transition-colors hover:bg-yume-500/15"
+                >
+                  <Plus size={15} />
+                  {t.chat.newChat}
+                </button>
+              </div>
+
+              <div className="min-h-0 flex-1 overflow-y-auto px-2 py-1">{chatItems}</div>
+
+              <div className="shrink-0 border-t border-white/5 px-4 py-3">
+                <p className="text-[10px] text-graphite-400">
+                  {t.chat.freeLimitNote(p.chatBudgetLeft, p.chatBudgetTotal, p.chatBalance)}
+                </p>
+                <p className="mt-1 text-[10px] text-graphite-600">{t.chat.savedOnServer}</p>
+              </div>
+            </aside>
+          </div>,
+          document.body,
+        )}
 
       {p.clearing && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm">
