@@ -32,7 +32,7 @@ export default function Home() {
               {t.hero.desc}
             </p>
             <div className="mt-5 flex flex-wrap gap-3">
-              <button onClick={() => navigate('packs')} className="btn-primary">
+              <button onClick={() => navigate('animeart')} className="btn-primary">
                 {t.hero.explore}
                 <ArrowRight size={16} />
               </button>
