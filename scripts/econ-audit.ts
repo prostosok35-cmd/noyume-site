@@ -22,6 +22,7 @@ import {
   REVENUE_KEEP,
   breakEvenForCost,
   marginRatio,
+  MUSIC_PRICE_FLOOR_RATE_RUB,
   packPriceFor,
   pricePerYFor,
   cheapestYRate,
@@ -111,8 +112,9 @@ for (const row of rows) {
   if (row.price_y <= 0) continue;
 
   const usd = cost.unit === 'message' ? cost.usd * CHAT_CTX_FACTOR : cost.usd;
-  const margin = marginRatio(row.price_y, usd) ?? 0;
-  const floor = breakEvenForCost(usd);
+  const floorRate = row.kind === 'music' ? MUSIC_PRICE_FLOOR_RATE_RUB : undefined;
+  const margin = marginRatio(row.price_y, usd, floorRate) ?? 0;
+  const floor = breakEvenForCost(usd, floorRate);
   // Цена ниже безубыточной — это убыток даже при «нормальной» марже от
   // розничного Y: на большом паке Pro Y продаётся дешевле, чем заложено.
   const bad = margin < 1 + MIN_MARGIN || row.price_y < floor;

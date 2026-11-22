@@ -1,6 +1,6 @@
 import { createClient, type SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { r2Put, r2SignedUrl } from "../_shared/r2.ts";
-import { priceFor, isModelAllowed as tierAllowed, type ModelTier, type PlanId, COST_FACTOR, RUB_PER_USD } from "../_shared/economy.ts";
+import { priceFor, isModelAllowed as tierAllowed, type ModelTier, type PlanId, COST_FACTOR, RUB_PER_USD, MUSIC_PRICE_FLOOR_RATE_RUB } from "../_shared/economy.ts";
 import { modelCostFor } from "../_shared/modelCosts.ts";
 
 /** Клиент без сгенерированных типов БД: имена таблиц и RPC проверяет сам PostgREST. */
@@ -1014,7 +1014,12 @@ async function chargeGeneration(
       const baseY = Math.ceil((row.price_y ?? 1) * units);
       const cost = modelCostFor({ provider: row.provider ?? "", api_id: row.api_id });
       costUsd = cost ? cost.usd * units : null;
-      amount = priceFor(baseY, plan, costUsd);
+      amount = priceFor(
+        baseY,
+        plan,
+        costUsd,
+        kind === "music" ? MUSIC_PRICE_FLOOR_RATE_RUB : undefined,
+      );
     }
   } catch (e) {
     const message = e instanceof Error ? e.message : "Не удалось посчитать цену";

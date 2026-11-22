@@ -3,7 +3,7 @@ import { Plus, Pencil, Trash2, Boxes, Activity } from 'lucide-react';
 import { adminApi, getAdminPassword, type AiModelRow } from '@/utils/admin';
 import { runHealthCheck } from '@/services/aiModels';
 import { modelCost, type CostUnit } from '@/constants/modelCosts';
-import { marginRatio, priceForCost } from '@/constants/economy';
+import { MUSIC_PRICE_FLOOR_RATE_RUB, marginRatio, priceForCost } from '@/constants/economy';
 import RecordModal, { ConfirmDelete, StatusBadge, LoadingSpinner, ErrorDisplay, EmptyState } from '@/components/admin/RecordModal';
 
 /**
@@ -175,7 +175,8 @@ export default function AiModelsSection() {
     }
     setError('');
     try {
-      await adminApi.update('ai_models', row.id, { price_y: priceForCost(cost.usd) });
+      const floorRate = row.kind === 'music' ? MUSIC_PRICE_FLOOR_RATE_RUB : undefined;
+      await adminApi.update('ai_models', row.id, { price_y: priceForCost(cost.usd, floorRate) });
       await fetchRows();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Не удалось обновить цену');
@@ -421,7 +422,8 @@ function CostLine({ row }: { row: AiModelRow }) {
       </span>
     );
   }
-  const ratio = marginRatio(row.price_y, cost.usd) ?? 0;
+  const floorRate = row.kind === 'music' ? MUSIC_PRICE_FLOOR_RATE_RUB : undefined;
+  const ratio = marginRatio(row.price_y, cost.usd, floorRate) ?? 0;
   const tone =
     ratio < 1
       ? 'text-red-400'
@@ -444,12 +446,15 @@ function PriceByFormula({ row, onApply }: { row: AiModelRow; onApply: () => void
   const cost = modelCost(row.provider, row.api_id);
   if (!cost) return null;
   if (row.price_unit === 'video-quote' || row.price_unit === 'audio-quote') return null;
-  const suggested = priceForCost(cost.usd);
+  const suggested = priceForCost(
+    cost.usd,
+    row.kind === 'music' ? MUSIC_PRICE_FLOOR_RATE_RUB : undefined,
+  );
   if (suggested === row.price_y) return null;
   return (
     <button
       onClick={onApply}
-      title={`Поставить цену по формуле: ${suggested} Y (себестоимость × 25 × 1.6)`}
+      title={`Поставить цену по формуле: ${suggested} Y (себестоимость + 15% после налогов)`}
       className="px-2 py-1.5 rounded-lg text-xs font-medium text-yume-200 hover:text-white hover:bg-yume-500/20 transition-colors whitespace-nowrap"
     >
       ⇄ {suggested} Y

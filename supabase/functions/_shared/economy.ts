@@ -94,38 +94,49 @@ export const MIN_MARGIN = 0.15;
  */
 export const PRICE_FLOOR_RATE_RUB = 2.37;
 
+/**
+ * Floor для музыки: у провайдера фиксированная цена за трек, а Y продаётся
+ * паками 3,00/2,80/2,60 ₽. Считаем по текущему минимальному Y 2,60 ₽, чтобы
+ * входной пакет не переплачивал за скидку, которой сейчас нет.
+ */
+export const MUSIC_PRICE_FLOOR_RATE_RUB = 2.6;
+
 export function cheapestYRate(): number {
   return PRICE_FLOOR_RATE_RUB;
 }
 
 /**
  * Цена, ниже которой генерацию продавать нельзя: MIN_MARGIN прибыли после
- * налога, эквайринга, FX и сбоев — при floor-курсе Y 2,37 ₽ (см.
- * `cheapestYRate`). Единственная формула для price_y.
+ * налога, эквайринга, FX и сбоев — при floor-курсе Y (по умолчанию 2,37 ₽,
+ * для музыки передаём 2,60 ₽). Единственная формула для price_y.
  */
-export function breakEvenForCost(costUsd: number): number {
+export function breakEvenForCost(costUsd: number, floorRate = PRICE_FLOOR_RATE_RUB): number {
   if (!Number.isFinite(costUsd) || costUsd <= 0) return 1;
   const costRub = costUsd * RUB_PER_USD * COST_FACTOR;
-  const perY = cheapestYRate() * REVENUE_KEEP;
+  const perY = floorRate * REVENUE_KEEP;
   return Math.max(1, Math.ceil((costRub * (1 + MIN_MARGIN)) / perY));
 }
 
 /** Цена из себестоимости: то же, что безубыточная, — дешевле не продаём. */
-export function priceForCost(costUsd: number): number {
-  return breakEvenForCost(costUsd);
+export function priceForCost(costUsd: number, floorRate = PRICE_FLOOR_RATE_RUB): number {
+  return breakEvenForCost(costUsd, floorRate);
 }
 
 /**
  * Во сколько раз цена покрывает себестоимость в рублях ПОСЛЕ налога и
  * эквайринга: 1 = в ноль, 2 = двойная, меньше 1 — убыток.
  *
- * Считаем по floor-курсу 2,37 ₽, а не по розничным 3 ₽: иначе админка
- * показывала бы красивую маржу там, где покупатель большого пака уже уводит
- * позицию в минус.
+ * Считаем по floor-курсу (2,37 ₽; для музыки — 2,60 ₽), а не по розничным
+ * 3 ₽: иначе админка показывала бы красивую маржу там, где покупатель
+ * большого пака уже уводит позицию в минус.
  */
-export function marginRatio(priceY: number, costUsd: number): number | null {
+export function marginRatio(
+  priceY: number,
+  costUsd: number,
+  floorRate = PRICE_FLOOR_RATE_RUB,
+): number | null {
   if (!Number.isFinite(costUsd) || costUsd <= 0) return null;
-  const revenue = priceY * cheapestYRate() * REVENUE_KEEP;
+  const revenue = priceY * floorRate * REVENUE_KEEP;
   return revenue / (costUsd * RUB_PER_USD * COST_FACTOR);
 }
 
@@ -366,12 +377,17 @@ export function isModelAllowed(tier: ModelTier, plan: PlanId): boolean {
  * столько же, сколько дешёвый. Теперь скидка видна только там, где есть запас
  * по марже (музыка, 2K/4K, видео).
  */
-export function priceFor(baseY: number, plan: PlanId, costUsd?: number | null): number {
+export function priceFor(
+  baseY: number,
+  plan: PlanId,
+  costUsd?: number | null,
+  floorRate = PRICE_FLOOR_RATE_RUB,
+): number {
   if (!Number.isFinite(baseY) || baseY <= 0) return 0;
   const discount = PLANS[plan]?.discount ?? 0;
   const discounted = Math.max(1, Math.round(baseY * (1 - discount)));
   if (!costUsd || costUsd <= 0) return discounted;
-  return Math.max(discounted, breakEvenForCost(costUsd));
+  return Math.max(discounted, breakEvenForCost(costUsd, floorRate));
 }
 
 /** Y в недельном пакете тарифа. */

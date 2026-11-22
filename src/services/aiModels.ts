@@ -9,6 +9,7 @@ import supabaseClient from '@/utils/supabase';
 import { getDeviceKey } from '@/services/chatStore';
 import {
   COST_FACTOR,
+  MUSIC_PRICE_FLOOR_RATE_RUB,
   RUB_PER_USD,
   isModelAllowed,
   priceFor,
@@ -85,7 +86,8 @@ export function isChatModelAvailable(m: StudioModel, plan: PlanId, adult: boolea
 export function priceForModel(m: StudioModel, plan: PlanId, units = 1): number {
   const baseY = Math.ceil(m.price_y * units);
   const cost = modelCostFor(m);
-  return priceFor(baseY, plan, cost ? cost.usd * units : null);
+  const floorRate = m.kind === 'music' ? MUSIC_PRICE_FLOOR_RATE_RUB : undefined;
+  return priceFor(baseY, plan, cost ? cost.usd * units : null, floorRate);
 }
 
 /** 1 USD провайдера в копейках с учётом FX и доли сбоев. */
