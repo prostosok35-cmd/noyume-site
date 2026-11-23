@@ -6,8 +6,6 @@ import { useYume } from '@/context/YumeContext';
 import { useLang } from '@/context/LanguageContext';
 import {
   GEN_Y_PACKS,
-  PLANS,
-  PLAN_ORDER,
   formatY,
   packPriceFor,
   pricePerYFor,
@@ -24,9 +22,11 @@ interface YumePanelProps {
  * при скролле включается backdrop-blur — backdrop-filter создаёт containing
  * block для position:fixed, и панель обрезалась по высоте навбара.
  * Награда ежедневная: бесплатная картинка 1K на доступной модели и стрик.
- * Подарок даёт +1 Y чата в день, он копится в запасе без потолка и дневного
- * лимита. Тарифы живут на отдельной странице `#/subscription` — здесь только
- * кошелёк, подарок, паки Y генерации и история.
+ * Бесплатный бонус — 1 Y чата в день на всех тарифах. Он копится до потолка
+ * тарифа (Free 7, Yume 15, Pro 25 Y), остаток сгорает в начале месяца.
+ * Подписка добавляет отдельную квоту (Yume +2, Pro +6), она начисляется
+ * автоматически; купленный Y и квота подписки не сгорают. Тарифы живут на
+ * странице `#/subscription`.
  */
 export default function YumePanel({ open, onClose }: YumePanelProps) {
   const { balance, claim, claimBonus, history, plan, chat } = useYume();
@@ -39,14 +39,6 @@ export default function YumePanel({ open, onClose }: YumePanelProps) {
       setClaimNote(t.yume.claimSuccess());
     }
   };
-
-  // Потолок заработанных Y по тарифам — это и есть стимул взять тариф выше.
-  const capList = PLAN_ORDER.map((id) => PLANS[id].earnedYCap).join(' / ');
-  const earnedRoom = Math.max(0, chat.earnedYCap - chat.earnedY);
-  const earnedFill = Math.min(
-    100,
-    Math.round((chat.earnedY / Math.max(1, chat.earnedYCap)) * 100),
-  );
 
   // Фикс бага «панель обрезается при скролле колесиком»: открытая панель
   // блокирует скролл фона (тело и один общий overflow-lock на window),
@@ -121,53 +113,17 @@ export default function YumePanel({ open, onClose }: YumePanelProps) {
             </div>
           </div>
 
-          {/* Что осталось в чате: заработанные Y, запас чата, потолок Y */}
+          {/* Запас Y чата: единственный источник оплаты реплик. */}
           <section>
             <h3 className="text-sm font-semibold text-graphite-200 mb-1">{t.yume.chatTitle}</h3>
-            <div className="rounded-xl border border-white/10 bg-graphite-800/40 p-3 space-y-2.5">
-              <div>
-                <div className="flex items-baseline justify-between gap-2 text-xs">
-                  <span className="text-graphite-200">
-                    {chat.earnedY > chat.earnedYCap
-                      ? t.yume.chatEarnedOver(chat.earnedY, chat.earnedYCap)
-                      : t.yume.chatEarned(chat.earnedY, chat.earnedYCap)}
-                  </span>
-                </div>
-                <div className="mt-1 h-1.5 rounded-full bg-graphite-950 overflow-hidden">
-                  <div
-                    className={`h-full rounded-full transition-all ${
-                      chat.yStalled ? 'bg-amber-400' : 'bg-yume-400'
-                    }`}
-                    style={{ width: `${earnedFill}%` }}
-                  />
-                </div>
-                <p
-                  className={`text-[10px] mt-1 ${
-                    chat.yStalled ? 'text-amber-300' : 'text-graphite-500'
-                  }`}
-                >
-                  {chat.yStalled
-                    ? t.yume.chatEarnedFull(chat.earnedYCap)
-                    : t.yume.chatEarnedRoom(earnedRoom)}
-                </p>
-              </div>
-
-              <div>
-                <p className="text-xs text-graphite-200">{t.yume.chatWallet(chat.balance)}</p>
-                <p className="text-[10px] text-graphite-500 mt-0.5">{t.yume.chatWalletHint}</p>
-              </div>
-
-              {chat.boughtY > 0 && (
-                <div>
-                  <p className="text-xs text-graphite-200">{t.yume.chatBoughtY(chat.boughtY)}</p>
-                  <p className="text-[10px] text-graphite-500 mt-0.5">
-                    {t.yume.chatBoughtYHint}
-                  </p>
-                </div>
-              )}
-
-              <p className="text-[10px] text-graphite-600 border-t border-white/5 pt-2">
-                {t.yume.chatCapHint(capList)}
+            <div className="rounded-xl border border-white/10 bg-graphite-800/40 p-3">
+              <p className="text-xs text-graphite-200">{t.yume.chatWallet(chat.balance)}</p>
+              <p className="text-[10px] text-graphite-500 mt-0.5">{t.yume.chatWalletHint}</p>
+              <p className="text-[10px] text-graphite-400 mt-1">
+                {t.yume.giftCap(chat.giftCapY)}
+              </p>
+              <p className="text-[10px] text-sky-200 mt-1">
+                {t.yume.chatDailyTotal(claim.dailyTotalY)}
               </p>
             </div>
           </section>
@@ -188,8 +144,15 @@ export default function YumePanel({ open, onClose }: YumePanelProps) {
                     : t.yume.packLine()}
               </p>
               <p className="text-[11px] text-graphite-400 mt-1">
-                {t.yume.packAuto(claim.nextChatY)}
+                {claim.nextChatY > 0
+                  ? t.yume.packAuto(claim.nextChatY)
+                  : t.yume.giftFull}
               </p>
+              {claim.subscriptionChatY > 0 && (
+                <p className="text-[11px] text-sky-200 mt-1">
+                  {t.yume.subQuota(claim.subscriptionChatY, claim.dailyTotalY)}
+                </p>
+              )}
               <p className="text-[11px] text-yume-200 mt-2">
                 🔥 {claim.claimedToday ? t.yume.streak(claim.streak) : t.yume.streakHint(claim.streak)}
               </p>

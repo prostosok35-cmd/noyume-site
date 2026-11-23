@@ -20,10 +20,10 @@
  *     Y чата (`chat_balance`) покупается отдельно за Y генерации и не
  *     сгорает: 1 Y покрывает 100 копеек себестоимости одной реплики.
  *   • **Один ежедневный подарок**: 1 бесплатная картинка в 1K + 1 Y
- *     чата и стрик. Кнопка одна, дата одна. Дневной токенный бюджет чата
- *     обновляется сам — это не часть подарка, а лимит тарифа.
- *     Заработанные Y генерации копятся до потолка тарифа (15/25/40);
- *     купленные не ограничены и не сгорают.
+ *     чата и стрик. Кнопка одна, дата одна. Бесплатный Y чата копится до
+ *     потолка тарифа (Free 7, Yume 15, Pro 25) и сгорает в начале месяца;
+ *     купленный Y чата и квота подписки не сгорают. Заработанные Y генерации
+ *     копятся до потолка тарифа (15/25/40); купленные не ограничены.
  *
  * Шкала Y (v2): 1 Y = $0.04 в долларовом паритете, но продаём по 3 ₽ — то есть
  * чуть ниже паритета при курсе 90 ₽/$, поэтому маржа ×1.33, а не ×1.6.
@@ -156,7 +156,11 @@ export interface Plan {
   id: PlanId;
   /** Цена за период, ₽. У Free — 0. */
   prices: Record<PlanPeriod, number>;
-  /** Y в недельном пакете: начисляется при заборе раз в 7 дней. */
+  /**
+   * Легаси-размер недельного пакета Y. Текущий `wallet_claim` его не
+   * начисляет (`grant: 0`); поле осталось для старого бандла, SQL и
+   * стресс-теста `econ-audit` на случай возврата пакета.
+   */
   weeklyY: number;
   /**
    * Легаси-эквивалент недельной квоты чата в Y. Живого суточного лимита
@@ -195,7 +199,7 @@ export const PLANS: Record<PlanId, Plan> = {
   free: {
     id: 'free',
     prices: { week: 0, month: 0 },
-    // 1 Y чата в день по кнопке; копится в запасе без суточного лимита.
+    // 1 Y чата в день даёт wallet_claim, а не weeklyY. weeklyY — легаси.
     weeklyY: 7,
     weeklyChatY: 35,
     earnedYCap: 15,
@@ -206,13 +210,13 @@ export const PLANS: Record<PlanId, Plan> = {
   yume: {
     id: 'yume',
     prices: { week: 39, month: 150 },
-    // Тот же подарок +1 Y чата в день; тариф открывает средние модели.
+    // Подарок Y чата по тарифу: Yume 2 в день; weeklyY — легаси.
     weeklyY: 14,
     weeklyChatY: 49,
     earnedYCap: 25,
     // Скидок нет: они путали цену («сколько стоит пак на моём тарифе?»)
     // и почти не работали на ценниках в 1–3 Y. Ценность тарифа — модели
-    // и суточная квота, а не скидочная арифметика.
+    // и ежедневный подарок Y чата, а не скидочная арифметика.
     discount: 0,
     packDiscount: 0,
     tierRank: 1,
@@ -221,7 +225,7 @@ export const PLANS: Record<PlanId, Plan> = {
   pro: {
     id: 'pro',
     prices: { week: 149, month: 499 },
-    // Тот же подарок +1 Y чата в день; тариф открывает флагманы и видео.
+    // Подарок Y чата по тарифу: Pro 3 в день; weeklyY — легаси.
     weeklyY: 21,
     weeklyChatY: 105,
     earnedYCap: 40,
@@ -258,7 +262,7 @@ export interface GenPack {
  *
  * Паки покупаются за Y генерации (оплата рублями ещё не подключена), а не
  * за рубли: так витрина честная уже сейчас. Y чата не сгорает и тратится
- * после дневного токенного бюджета.
+ * из накопленного запаса; дневного бюджета нет.
  */
 export const GEN_Y_PACKS: readonly GenPack[] = [
   { id: 'gen-start', y: 30, rub: 90 },
@@ -280,18 +284,59 @@ export function pricePerYFor(pack: GenPack, plan: PlanId): number {
   return packPriceFor(pack, plan) / pack.y;
 }
 
-/** 1 Y чата покрывает до 200 копеек себестоимости одной реплики. */
+/** 1 Y чата = 100 копеек покрытия себестоимости реплики. */
 export const CHAT_MESSAGE_COST_Y = 1;
 
 /**
- * Ежедневный подарок Y чата: 1 Y на всех тарифах. Он копится в запасе без
- * потолка, а дневного бюджета чата нет — тратить можно весь запас.
- * Число продублировано в SQL `wallet_claim`.
+ * Бесплатный ежедневный бонус Y чата: 1 Y на всех тарифах. Он забирается
+ * кнопкой «Подарок» и копится только до `GIFT_CHAT_CAP_Y` тарифа; остаток
+ * сгорает в начале календарного месяца. Число продублировано в SQL.
  */
-export const CHAT_GIFT_Y: Record<PlanId, number> = { free: 1, yume: 1, pro: 1 };
+export const FREE_CHAT_GIFT_Y = 1;
+
+/** Потолок накопления бесплатного подарка Y чата, Y. */
+export const GIFT_CHAT_CAP_Y: Record<PlanId, number> = {
+  free: 7,
+  yume: 15,
+  pro: 25,
+};
+
+export function giftChatCapY(plan: PlanId): number {
+  return GIFT_CHAT_CAP_Y[plan] ?? GIFT_CHAT_CAP_Y.free;
+}
+export const CHAT_GIFT_Y: Record<PlanId, number> = {
+  free: FREE_CHAT_GIFT_Y,
+  yume: FREE_CHAT_GIFT_Y,
+  pro: FREE_CHAT_GIFT_Y,
+};
+
+/**
+ * Дополнительная ежедневная квота подписки. Начисляется автоматически
+ * (без кнопки) в `wallet_accrue_subscription_chat`: Yume +2, Pro +6.
+ * Число продублировано в SQL.
+ */
+export const SUBSCRIPTION_CHAT_Y: Record<PlanId, number> = {
+  free: 0,
+  yume: 2,
+  pro: 6,
+};
 
 export function chatGiftY(plan: PlanId): number {
   return CHAT_GIFT_Y[plan] ?? CHAT_GIFT_Y.free;
+}
+
+export function subscriptionChatY(plan: PlanId): number {
+  return SUBSCRIPTION_CHAT_Y[plan] ?? 0;
+}
+
+/** Сколько всего Y чата в день доступно на тарифе: бонус + квота подписки. */
+export function dailyChatAllowanceY(plan: PlanId): number {
+  return chatGiftY(plan) + subscriptionChatY(plan);
+}
+
+/** Сколько ещё бесплатного подарка влезет в потолок тарифа. */
+export function giftChatRoomY(plan: PlanId, giftY: number): number {
+  return Math.max(0, giftChatCapY(plan) - Math.max(0, giftY));
 }
 
 /**

@@ -2,10 +2,11 @@
  * Аудит текстовых моделей по фактическим токенам.
  *
  * Считает себестоимость одного сообщения по ставкам провайдера за 1M токенов,
- * сравнивает с `price_y` и показывает, сколько реплик влезает в дневной бюджет
- * тарифа (Free 50, Yume 350, Pro 1000 копеек себестоимости). Пакетов сообщений
- * больше нет: бюджет списывается по фактическим токенам, поэтому число
- * сообщений зависит от модели и длины контекста.
+ * сравнивает каталожную цену `price_y` с себестоимостью и показывает, сколько
+ * реплик покрывает бесплатный бонус 1 Y чата в день плюс автоматическая квота
+ * подписки (Yume +2, Pro +6; всего 3/7 Y/день). Дневного бюджета нет: число
+ * реплик зависит от модели и длины контекста. Бесплатный подарок копится до
+ * 7/15/25 Y и сгорает в начале месяца; квота подписки и купленный Y не сгорают.
  *
  * Запуск:
  *   npx esbuild scripts/chat-token-audit.ts --bundle --platform=node --format=esm \
@@ -17,25 +18,21 @@
 import { modelCost } from '../src/constants/modelCosts';
 import {
   COST_FACTOR,
+  dailyChatAllowanceY,
+  GIFT_CHAT_CAP_Y,
   FEES,
   MIN_MARGIN,
-  PLANS,
-  PLAN_ORDER,
   REVENUE_KEEP,
   RUB_PER_USD,
   breakEvenForCost,
   cheapestYRate,
-  dailyChatKopecks,
-  type PlanId,
 } from '../src/constants/economy';
 
 interface Row {
   provider: string;
   api_id: string;
-  display_label: string;
   price_y: number;
   price_unit: string;
-  quota_units: number | null;
   active: boolean;
 }
 
@@ -70,7 +67,7 @@ async function fetchChatRows(): Promise<Row[]> {
   for (let attempt = 1; attempt <= 3; attempt += 1) {
     try {
       const res = await fetch(
-        `${url}/rest/v1/ai_models?select=provider,api_id,display_label,price_y,price_unit,quota_units,active&kind=eq.chat&active=eq.true&order=price_y.asc`,
+        `${url}/rest/v1/ai_models?select=provider,api_id,price_y,price_unit,active&kind=eq.chat&active=eq.true&order=price_y.asc`,
         { headers: { apikey: key, Authorization: `Bearer ${key}` } },
       );
       if (!res.ok) {
@@ -225,39 +222,20 @@ for (const a of audits) {
   );
 }
 
-/* ─────────── 3. Дневной бюджет чата: сколько реплик влезает ─────────── */
+/* ─────────── 3. Подарок Y чата: сколько реплик покрывает ─────────── */
 
-console.log('\n=== 3. Дневной бюджет чата: реплик в день ===\n');
+console.log('\n=== 3. Бесплатный бонус и квота подписки: реплик в месяц ===\n');
 console.log(
-  'Бюджет — себестоимость провайдера в копейках, а не Y. Остаток не копится.\n',
+  'Бесплатный бонус 1 Y/день всем + квота подписки Yume +2, Pro +6. Итого: Free 1, Yume 3, Pro 7 Y/день = до 30/90/210 Y в месяц, если тратить каждый день. Дневного бюджета нет.',
 );
-const DAYS_PER_MONTH = 30;
-const planBudgets = PLAN_ORDER.map((plan) => {
-  const id = plan as PlanId;
-  return {
-    id,
-    kopecks: dailyChatKopecks(id),
-    revenue: PLANS[id].prices.month * REVENUE_KEEP,
-  };
-});
-console.log('тариф  бюджет/день  бюджет/мес  выручка/мес  запас только на чат');
-console.log('─'.repeat(78));
-for (const p of planBudgets) {
-  const month = p.kopecks * DAYS_PER_MONTH;
-  console.log(
-    p.id.padEnd(6) +
-      `${RUB(p.kopecks / 100)}`.padStart(13) +
-      `${RUB(month / 100)}`.padStart(12) +
-      `${RUB(p.revenue)}`.padStart(12) +
-      `  ${p.id === 'free' ? 'маркетинг' : RUB((p.revenue * 100 - month) / 100)}`,
-  );
-}
 console.log(
-  'Запас — до подарков Y генерации: они тоже стоят денег, когда их тратят.',
+  `Подарок копится до ${GIFT_CHAT_CAP_Y.free}/${GIFT_CHAT_CAP_Y.yume}/${GIFT_CHAT_CAP_Y.pro} Y (Free/Yume/Pro), остаток сгорает в начале месяца; квота подписки и купленный Y не сгорают.\n`,
 );
+const quotaKopecksPerMonth = (plan: 'free' | 'yume' | 'pro') =>
+  dailyChatAllowanceY(plan) * 100 * 30;
 
-/** Реплик в день при заданном сценарии: бюджет / цена реплики (минимум 1 копейка). */
-const messagesPerDay = (budget: number, rub: number) =>
+/** Реплик в месяц: подарок / цена реплики (минимум 1 копейка). */
+const messagesPerMonth = (budget: number, rub: number) =>
   Math.max(0, Math.floor(budget / Math.max(1, Math.ceil(rub * 100))));
 
 for (const scenario of [SCENARIOS[typicalIndex], SCENARIOS[maxIndex]]) {
@@ -267,9 +245,11 @@ for (const scenario of [SCENARIOS[typicalIndex], SCENARIOS[maxIndex]]) {
   console.log(
     'модель'.padEnd(42) +
       'коп./репл.'.padStart(12) +
-      planBudgets.map((p) => p.id.padStart(7)).join(''),
+      'Free'.padStart(10) +
+      'Yume'.padStart(10) +
+      'Pro'.padStart(10),
   );
-  console.log('─'.repeat(42 + 12 + planBudgets.length * 7));
+  console.log('─'.repeat(42 + 12 + 30));
 
   const rowsForScenario = audits
     .map((a) => ({
@@ -295,9 +275,9 @@ for (const scenario of [SCENARIOS[typicalIndex], SCENARIOS[maxIndex]]) {
     console.log(
       `${a.row.provider}:${a.row.api_id}`.slice(0, 42).padEnd(42) +
         String(kopecks).padStart(12) +
-        planBudgets
-          .map((p) => String(messagesPerDay(p.kopecks, rub)).padStart(7))
-          .join(''),
+        String(messagesPerMonth(quotaKopecksPerMonth('free'), rub)).padStart(10) +
+        String(messagesPerMonth(quotaKopecksPerMonth('yume'), rub)).padStart(10) +
+        String(messagesPerMonth(quotaKopecksPerMonth('pro'), rub)).padStart(10),
     );
   }
 }
@@ -315,10 +295,10 @@ console.log(
     'Это верхняя граница числа сообщений, а не обещание для любой модели.',
 );
 console.log(
-  'Ориентир интерфейса — 5 копеек за дешёвую реплику: ' +
-    `Free ${Math.floor(dailyChatKopecks('free') / 5)}, ` +
-    `Yume ${Math.floor(dailyChatKopecks('yume') / 5)}, ` +
-    `Pro ${Math.floor(dailyChatKopecks('pro') / 5)} сообщений в день.`,
+  'Ориентир интерфейса — 2 копейки за дешёвую реплику: ' +
+    `Free ${messagesPerMonth(quotaKopecksPerMonth('free'), 0.02)}, ` +
+    `Yume ${messagesPerMonth(quotaKopecksPerMonth('yume'), 0.02)}, ` +
+    `Pro ${messagesPerMonth(quotaKopecksPerMonth('pro'), 0.02)} реплик/мес.`,
 );
 
 /* ─────────── 4. Итоги ─────────── */
@@ -326,7 +306,7 @@ console.log(
 console.log('\n=== 4. Итоги ===\n');
 console.log(`Моделей проверено: ${audits.length}`);
 console.log(
-  `Сверх бюджета: убыточных ${priceLoss}, ниже минимума ${priceBelowMin}, ` +
+  `Цены моделей: убыточных ${priceLoss}, ниже минимума ${priceBelowMin}, ` +
     `высокая маржа >×5 ${overpriced}`,
 );
 console.log(
@@ -357,10 +337,12 @@ const maxScenario = audits.reduce(
       : worst,
   { model: audits[0].row.api_id, rub: 0 },
 );
+const replies = (plan: 'free' | 'yume' | 'pro') =>
+  messagesPerMonth(quotaKopecksPerMonth(plan), maxScenario.rub);
 console.log(
   `\nДороже всего полный контекст: ${maxScenario.model} — ` +
-    `${RUB(maxScenario.rub)} за реплику, ` +
-    `Yume ${messagesPerDay(dailyChatKopecks('yume'), maxScenario.rub)} в день.`,
+    `${RUB(maxScenario.rub)} за реплику; ответов из бонуса и квоты: ` +
+    `Free ${replies('free')}, Yume ${replies('yume')}, Pro ${replies('pro')}.`,
 );
 
 process.exit(priceLoss > 0 || priceBelowMin > 0 ? 1 : 0);

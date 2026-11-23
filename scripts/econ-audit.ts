@@ -11,6 +11,9 @@
  * или падает ниже минимальной маржи; это удобно вешать в CI.
  */
 import {
+  FREE_CHAT_GIFT_Y,
+  GIFT_CHAT_CAP_Y,
+  dailyChatAllowanceY,
   PLANS,
   PLAN_ORDER,
   GEN_Y_PACKS,
@@ -26,7 +29,6 @@ import {
   packPriceFor,
   pricePerYFor,
   cheapestYRate,
-  dailyChatQuota,
   type PlanId,
 } from '../src/constants/economy';
 import { modelCost, type ModelCost } from '../src/constants/modelCosts';
@@ -91,6 +93,7 @@ const pct = (n: number) => `${(n * 100).toFixed(0)}%`;
 const perYRate = cheapestYRate();
 
 let failures = 0;
+let risks = 0;
 
 console.log(`\nКурс ${RUB_PER_USD} ₽/$ · налог ${pct(FEES.tax)} · эквайринг ${pct(FEES.acquiring)} · FX ${pct(FEES.fx)} · сбои ${pct(FEES.failed)}`);
 console.log(`От рубля выручки остаётся ${pct(REVENUE_KEEP)}, затраты провайдера ×${COST_FACTOR.toFixed(3)}`);
@@ -133,11 +136,28 @@ for (const row of rows) {
   );
 }
 
-/* ─────────────── 2. Сколько стоит выжать тариф (худший сценарий) ─────────────── */
+/* ─────────────── 2. Тарифы: реальная выдача и стресс-тест ─────────────── */
 
 /** Y за месяц: дневная доля недельного пакета × 30 дней. */
 const DAYS_PER_MONTH = 30;
-const rewardMonthly = (plan: PlanId) => (PLANS[plan].weeklyY / 7) * DAYS_PER_MONTH;
+
+/**
+ * Бесплатный бонус — 1 Y чата в день для всех; подписка добавляет
+ * автоматическую квоту: Yume +2 (всего 3), Pro +6 (всего 7). `wallet_claim`
+ * выдаёт только бесплатный 1 Y, квота начисляется в
+ * `wallet_accrue_subscription_chat`.
+ *
+ * `weeklyY`/`weeklyChatY` в PLANS остались для старого бандла и
+ * SQL-совместимости, но живой выдачи по ним нет. Поэтому в основном расчёте
+ * Y/мес = 0, а не 60/90.
+ */
+const WEEKLY_Y_GRANTED = false;
+const chatQuotaMonthly = (plan: PlanId) =>
+  dailyChatAllowanceY(plan) * DAYS_PER_MONTH;
+
+/** Y за месяц, если недельный пакет включат обратно (стресс-тест). */
+const potentialRewardMonthly = (plan: PlanId) =>
+  (PLANS[plan].weeklyY / 7) * DAYS_PER_MONTH;
 
 const rank: Record<string, number> = { free: 0, yume: 1, yumePro: 2 };
 const chatModels = rows.filter((r) => r.kind === 'chat' && r.active);
@@ -145,43 +165,39 @@ const chatCostUsd = (r: Row) => (modelCost(r.provider, r.api_id)?.usd ?? 0) * CH
 const chatRub = (r: Row) => rubCost(chatCostUsd(r));
 
 /**
- * Бюджет чата — это Y, а себестоимость реплики зависит от модели: дешёвая
- * RP-модель ≈ 9 копеек, Claude Sonnet 5.5 на полном контексте ≈ 3 ₽. Реплика
- * списывает `price_y` модели, поэтому тариф считаем дважды: по дешёвому чату
- * (обещание) и по флагману (риск).
+ * В текущем чате реплика списывает фактические копейки из `chat_balance`,
+ * а не `price_y` модели. `price_y` остаётся нижней границей для старого
+ * бандла; для аудита тарифа важна только себестоимость реплики.
  */
 const chatSorted = [...chatModels].sort((a, b) => chatRub(a) - chatRub(b));
 const stdChat = chatSorted[0];
 const premiumChat = chatSorted[chatSorted.length - 1];
 
-console.log('\n=== 2. Тарифы: цена против полной выжимки ===\n');
+const maxPerYFor = (plan: PlanId) => {
+  const p = PLANS[plan];
+  const allowed = priced.filter(
+    (m) => (rank[m.row.tier ?? 'free'] ?? 0) <= p.tierRank,
+  );
+  return Math.max(...allowed.map((m) => m.perY), 0);
+};
+
+console.log('\n=== 2. Тарифы: цена против реальной выдачи ===\n');
 console.log(`Чат: обычный ${stdChat.api_id} — ${RUB(chatRub(stdChat))}/сообщение, флагман ${premiumChat.api_id} — ${RUB(chatRub(premiumChat))}/сообщение`);
-console.log('(история на сервере — до 40 реплик / 24k символов; цена chat-моделей уже включает худший сценарий)\n');
-console.log('тариф  цена  Y/мес  Y(макс)  чат(дешёв.)  флагман(макс)  всего(макс)  типичный  вердикт');
-console.log('─'.repeat(104));
+console.log('Дневного бюджета нет: 1 Y = 100 копеек покрытия. Бесплатный бонус — 1 Y/день всем; квота подписки: Yume +2, Pro +6 Y/день.');
+console.log('Итого в день: Free 1, Yume 3, Pro 7 Y; за месяц — до 30/90/210 Y, если забирать и тратить каждый день.');
+console.log(`Бесплатный подарок копится до ${GIFT_CHAT_CAP_Y.free}/${GIFT_CHAT_CAP_Y.yume}/${GIFT_CHAT_CAP_Y.pro} Y (Free/Yume/Pro); остаток сгорает в начале месяца. Квота подписки и купленный Y не сгорают.\n`);
+console.log('тариф  цена  Y/мес  Y(макс)  квота(макс)  всего(макс)  типичный  вердикт');
+console.log('─'.repeat(96));
 
 for (const plan of PLAN_ORDER) {
   const p = PLANS[plan];
-  const y = rewardMonthly(plan);
-  const allowed = priced.filter((m) => (rank[m.row.tier ?? 'free'] ?? 0) <= p.tierRank);
-  const maxPerY = Math.max(...allowed.map((m) => m.perY), 0);
-  const avgPerY = allowed.reduce((s, m) => s + m.perY, 0) / Math.max(1, allowed.length);
-
+  const y = WEEKLY_Y_GRANTED ? potentialRewardMonthly(plan) : 0;
+  const maxPerY = maxPerYFor(plan);
   const yMax = y * maxPerY;
-  const quota = dailyChatQuota(plan);
-  // Бюджет в Y, реплика списывает price_y модели: budget / price_y реплик.
-  const chatMax =
-    quota * DAYS_PER_MONTH * (chatRub(stdChat) / Math.max(1, stdChat.price_y));
-  const premiumMax =
-    quota * DAYS_PER_MONTH * (chatRub(premiumChat) / Math.max(1, premiumChat.price_y));
-  // Худший сценарий: весь бюджет уходит на самую дорогую модель с полным
-  // контекстом. chatMax — успокаивающая оценка на дешёвой модели, premiumMax —
-  // реальный потолок расхода.
-  const totalMax = yMax + premiumMax;
-  // Типичный активный: половина Y потрачена, 10% бюджета чата.
-  const totalTyp =
-    y * avgPerY * 0.5 +
-    quota * DAYS_PER_MONTH * (chatRub(stdChat) / Math.max(1, stdChat.price_y)) * 0.1;
+  // 1 Y чата = 100 копеек покрытия, поэтому N Y подарка = N ₽ затрат.
+  const giftMax = chatQuotaMonthly(plan);
+  const totalMax = yMax + giftMax;
+  const totalTyp = y * maxPerY * 0.5 + giftMax * 0.5;
   const revenue = net(p.prices.month);
   const bad = p.prices.month > 0 && totalMax > revenue;
   if (bad) failures += 1;
@@ -192,8 +208,7 @@ for (const plan of PLAN_ORDER) {
       `${p.prices.month} ₽`.padStart(7),
       String(y).padStart(6),
       RUB(yMax).padStart(8),
-      RUB(chatMax).padStart(13),
-      RUB(premiumMax).padStart(12),
+      RUB(giftMax).padStart(14),
       RUB(totalMax).padStart(12),
       RUB(totalTyp).padStart(9),
       p.prices.month === 0
@@ -205,18 +220,35 @@ for (const plan of PLAN_ORDER) {
   );
 }
 
-console.log('\nКакой Y-бюджет чата тариф выдерживает (себестоимость ≤ 40% выручки, обычный чат):');
-const stdRubPerY = chatRub(stdChat) / Math.max(1, stdChat.price_y);
+console.log('\nСтресс-тест, если вернуть weeklyY (сейчас не начисляется):');
+for (const plan of ['yume', 'pro'] as PlanId[]) {
+  const p = PLANS[plan];
+  const y = potentialRewardMonthly(plan);
+  const yMax = y * maxPerYFor(plan);
+  const totalMax = yMax + chatQuotaMonthly(plan);
+  const revenue = net(p.prices.month);
+  const delta = revenue - totalMax;
+  if (delta < 0) risks += 1;
+  console.log(
+    `  ${plan.padEnd(5)} — ${y} Y/мес (${RUB(yMax)}) + квота ${RUB(chatQuotaMonthly(plan))} = ${RUB(totalMax)}; ` +
+      `выручка ${RUB(revenue)} → ${delta >= 0 ? `+${RUB(delta)}` : `⚠ минус ${RUB(-delta)}`}`,
+  );
+}
+console.log('  Это не текущий убыток, а запас прочности на случай возврата пакета.');
+
+console.log('\nСколько чистой выручки уходит на Y чата при полной выжимке квоты:');
 for (const plan of PLAN_ORDER) {
   const p = PLANS[plan];
   if (p.prices.month === 0) {
-    console.log(`  ${plan.padEnd(5)} — бесплатный, бюджет ${dailyChatQuota(plan)} Y/день = ${RUB(dailyChatQuota(plan) * DAYS_PER_MONTH * stdRubPerY)}/мес маркетинговых расходов`);
+    console.log(
+      `  ${plan.padEnd(5)} — бесплатный: ${FREE_CHAT_GIFT_Y} Y/день = ${RUB(chatQuotaMonthly(plan))}/мес маркетинговых расходов`,
+    );
     continue;
   }
-  const budget = net(p.prices.month) * 0.4;
-  const budgetY = Math.floor(budget / (DAYS_PER_MONTH * stdRubPerY));
+  const revenue = net(p.prices.month);
+  const quota = chatQuotaMonthly(plan);
   console.log(
-    `  ${plan.padEnd(5)} — бюджет ${RUB(budget)}, это ${budgetY} Y/день (сейчас ${dailyChatQuota(plan)}: ${budgetY < dailyChatQuota(plan) ? `на ${(dailyChatQuota(plan) / Math.max(1, budgetY)).toFixed(1)}× больше ориентира, но в плюсе` : 'в норме'})`,
+    `  ${plan.padEnd(5)} — ${quota} Y/мес = ${RUB(quota)} · ${pct(quota / revenue)} чистой выручки; остаётся ${RUB(revenue - quota)}`,
   );
 }
 
@@ -248,20 +280,19 @@ for (const pack of GEN_Y_PACKS) {
   }
 }
 
-/* ────────────── 4. Чат сверх бюджета: сколько платит пользователь ────────────── */
+/* ────────────── 4. Чат: сколько Y чата покрывает реплику ────────────── */
 
-console.log('\n=== 4. Чат сверх бюджета: цена для пользователя против себестоимости ===\n');
-console.log('модель                                   цена   себест.   наценка');
-console.log('─'.repeat(74));
+console.log('\n=== 4. Чат: сколько Y чата покрывает реплику ===\n');
+console.log('модель                                   себест.  Y чата/репл.');
+console.log('─'.repeat(78));
 for (const r of chatModels) {
-  const y = r.price_y;
-  // Y чата продаётся не по 3 ₽, а как бонус пака: ~1 ₽ за единицу.
+  const rub = rubCost(chatCostUsd(r));
+  // 1 Y чата = 100 копеек покрытия, поэтому Y на реплику = себестоимость в ₽.
   console.log(
     [
       `${r.provider}:${r.api_id}`.padEnd(40),
-      `${y} Y`.padStart(6),
-      RUB(rubCost(chatCostUsd(r))).padStart(9),
-      `×${((y * 1) / rubCost(chatCostUsd(r))).toFixed(1)}`.padStart(8),
+      RUB(rub).padStart(9),
+      `${rub.toFixed(2)} Y`.padStart(14),
     ].join(' '),
   );
 }
@@ -276,18 +307,21 @@ const MARKET: Record<string, string> = {
   edit: '8–15 ₽ (правка у ботов)',
   'voice-200-chars': '3–6 ₽ (озвучка)',
   'music-gen': '15–30 ₽ за трек',
-  message: '0 ₽ в пределах бюджета',
+  message: 'из запаса Y чата, по себестоимости',
 };
 for (const { row } of priced) {
   console.log(
     [
       `${row.provider}:${row.api_id}`.padEnd(31),
       row.price_unit.padEnd(15),
-      `${(row.price_y * Y_RETAIL_RUB).toFixed(0)} ₽`.padStart(11),
+      (row.kind === 'chat' ? '—' : `${(row.price_y * Y_RETAIL_RUB).toFixed(0)} ₽`).padStart(11),
       `  ${MARKET[row.price_unit] ?? '—'}`,
     ].join(' '),
   );
 }
 
-console.log(`\nПроблем: ${failures}`);
+console.log(
+  `\nПроблем: ${failures}` +
+    (risks ? ` · рисков при возврате weeklyY: ${risks}` : ''),
+);
 process.exit(failures > 0 ? 1 : 0);

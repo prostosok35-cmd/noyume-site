@@ -10,12 +10,21 @@
  *
  * Что осталось на клиенте: отображение запаса Y чата, цена реплики для
  * подписи и тарифные константы для UI. Суточного лимита чата нет: сервер
- * списывает реплику из накопленного запаса, а подарок +1 Y в день копит его.
+ * списывает реплику из накопленного запаса. Бесплатный бонус — 1 Y в день
+ * для всех; он копится до потолка тарифа (7/15/25 Y) и сгорает в начале
+ * месяца. Подписка добавляет автоматическую квоту: Yume +2, Pro +6.
  */
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
-import { PLANS, chatPriceFor, type PlanId } from '@/constants/economy';
+import {
+  chatGiftY,
+  chatPriceFor,
+  dailyChatAllowanceY,
+  giftChatCapY,
+  subscriptionChatY,
+  type PlanId,
+} from '@/constants/economy';
 import {
   fetchWallet,
   walletAction,
@@ -67,22 +76,28 @@ export interface ChatQuota {
   weekLeft: number;
   weekTotal: number;
   weekUnlocked: number;
-  /** Накопленный запас Y чата: не сгорает и не имеет суточного лимита. */
+  /** Общий запас Y чата; бесплатный подарок внутри сгорает в начале месяца. */
   balance: number;
   /** Всё доступное на чат: весь запас. */
   total: number;
+  /** Бесплатный подарок в запасе, Y. */
+  giftY: number;
+  /** Потолок подарка на тарифе (7/15/25 Y). */
+  giftCapY: number;
+  /** Сколько ещё можно накопить подарком. */
+  giftRoomY: number;
+  /** Когда сгорит остаток подарка (начало следующего месяца). */
+  giftResetAt: string;
+  /** Купленный Y, welcome и квота подписки — не сгорают. */
+  paidY: number;
+  /** Автоматическая квота подписки на сегодня (0/2/6 Y). */
+  subscriptionDailyY: number;
+  /** Бесплатный бонус + квота подписки на сегодня (1/3/7 Y). */
+  dailyTotalY: number;
   /** Старые купленные сообщения (не сгорают; 1 единица = 1 реплика). */
   paid: number;
   /** Базовая цена реплики сверх бюджета (для подписи). */
   costY: number;
-  /** Заработанные Y (часть баланса). */
-  earnedY: number;
-  /** Купленные Y (часть баланса). */
-  boughtY: number;
-  /** Потолок заработанных Y на текущем тарифе. */
-  earnedYCap: number;
-  /** Потолок достигнут: недельные Y не начисляются, пока не потратишь. */
-  yStalled: boolean;
 }
 
 export interface ClaimState {
@@ -94,10 +109,20 @@ export interface ClaimState {
   nextY: number;
   /** Дневная порция без учёта потолка — для подписи «+N Y в день». */
   dailyY: number;
-  /** Сколько Y чата даст сегодняшний подарок (всегда 1). */
+  /** Сколько Y чата даст сегодняшний бесплатный бонус (1 Y). */
   nextChatY: number;
-  /** Сколько Y чата даёт подарок на этом тарифе (всегда 1). */
+  /** Бесплатный бонус Y чата в день — 1 Y на всех тарифах. */
   dailyChatY: number;
+  /** Автоматическая квота подписки на сегодня (0/2/6 Y). */
+  subscriptionChatY: number;
+  /** Бесплатный бонус + квота подписки на сегодня (1/3/7 Y). */
+  dailyTotalY: number;
+  /** Потолок подарка на тарифе (7/15/25 Y). */
+  giftCapY: number;
+  /** Сколько ещё можно накопить подарком. */
+  giftRoomY: number;
+  /** Когда сгорит остаток подарка (начало следующего месяца). */
+  giftResetAt: string;
   /** Оставлено для совместимости: дневного бюджета больше нет. */
   dailyChatKopecks: number;
   /** Бесплатная картинка дня ещё не потрачена. */
@@ -117,7 +142,7 @@ export interface ClaimState {
 interface YumeContextValue {
   /** Y генерации. */
   balance: number;
-  /** Купленный Y чата. */
+  /** Общий запас Y чата: подарок, паки и квота подписки. */
   chatBalance: number;
   claim: ClaimState;
   /** Активный тариф (подписка). Хранится на сервере. */
@@ -267,10 +292,13 @@ export function YumeProvider({ children }: { children: ReactNode }) {
 
   const chat = useMemo<ChatQuota>(() => {
     const paid = nonNeg(snapshot?.chat?.paid);
-    const earnedY = nonNeg(snapshot?.earned);
-    const earnedYCap = PLANS[plan]?.earnedYCap ?? 0;
-    const balance = nonNeg(snapshot?.balance);
     const chatBalance = money(snapshot?.chatBalance ?? snapshot?.chat?.balance);
+    const giftY = money(snapshot?.chat?.giftY);
+    const giftCapY = nonNeg(snapshot?.chat?.giftCapY) || giftChatCapY(plan);
+    const giftRoomY =
+      snapshot?.chat?.giftRoomY !== undefined
+        ? nonNeg(snapshot.chat.giftRoomY)
+        : Math.max(0, giftCapY - giftY);
     // Дневного бюджета больше нет: весь доступный объём — накопленный запас.
     return {
       freeLeft: 0,
@@ -287,12 +315,17 @@ export function YumeProvider({ children }: { children: ReactNode }) {
       weekUnlocked: 0,
       balance: chatBalance,
       total: chatBalance,
+      giftY,
+      giftCapY,
+      giftRoomY,
+      giftResetAt: snapshot?.chat?.giftResetAt ?? '',
+      paidY: money(snapshot?.chat?.paidY),
+      subscriptionDailyY:
+        nonNeg(snapshot?.chat?.subscriptionDailyY) || subscriptionChatY(plan),
+      dailyTotalY:
+        nonNeg(snapshot?.chat?.dailyTotalY) || dailyChatAllowanceY(plan),
       paid,
       costY: chatPriceFor(plan),
-      earnedY,
-      boughtY: Math.max(0, balance - earnedY),
-      earnedYCap,
-      yStalled: earnedY >= earnedYCap,
     };
   }, [plan, snapshot]);
 
@@ -300,15 +333,29 @@ export function YumeProvider({ children }: { children: ReactNode }) {
     const c = snapshot?.claim;
     // Новый снимок отдаёт Y-бюджет в nextChatY/dailyChatY. Старые алиасы
     // nextMessages/dailyMessages оставлены сервером на один релиз.
-    const dailyChatY = nonNeg(c?.dailyChatY) || 1;
+    const dailyChatY = nonNeg(c?.dailyChatY) || chatGiftY(plan);
+    const dailyTotalY =
+      nonNeg(c?.dailyTotalY) || dailyChatAllowanceY(plan);
+    const nextChatY = c?.nextChatY ?? c?.nextMessages;
+    const giftCapY = nonNeg(c?.giftCapY) || giftChatCapY(plan);
+    const giftRoomY =
+      c?.giftRoomY !== undefined
+        ? nonNeg(c.giftRoomY)
+        : Math.max(0, giftCapY - money(snapshot?.chat?.giftY));
     const dailyChatBudget = 0;
     return {
       ready: Boolean(c?.ready),
       daysLeft: nonNeg(c?.daysLeft),
       nextY: nonNeg(c?.nextY),
       dailyY: nonNeg(c?.dailyY),
-      nextChatY: nonNeg(c?.nextChatY ?? c?.nextMessages),
+      nextChatY: nextChatY === undefined ? chatGiftY(plan) : nonNeg(nextChatY),
       dailyChatY,
+      subscriptionChatY:
+        nonNeg(c?.subscriptionChatY) || subscriptionChatY(plan),
+      dailyTotalY,
+      giftCapY,
+      giftRoomY,
+      giftResetAt: c?.giftResetAt ?? '',
       dailyChatKopecks: dailyChatBudget,
       imageReady: Boolean(c?.imageReady),
       imageUsed: Boolean(c?.imageUsed),

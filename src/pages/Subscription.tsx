@@ -18,9 +18,10 @@ import {
   CHAT_Y_PACKS,
   PLANS,
   PLAN_ORDER,
-  chatGiftY,
+  dailyChatAllowanceY,
   formatY,
-  planPriceY,
+  giftChatCapY,
+  subscriptionChatY,
   type PlanId,
   type PlanPeriod,
 } from '@/constants/economy';
@@ -119,6 +120,44 @@ export default function Subscription() {
               {t.subscriptions.demoNote}
             </span>
           </div>
+
+          <div className="mt-5 grid gap-2 sm:grid-cols-3">
+            {PLAN_ORDER.map((id) => {
+              const dailyY = dailyChatAllowanceY(id);
+              const extraY = subscriptionChatY(id);
+              return (
+                <div
+                  key={id}
+                  className={`rounded-xl border px-3.5 py-2.5 ${
+                    plan === id
+                      ? 'border-yume-400/40 bg-yume-500/10'
+                      : 'border-white/10 bg-graphite-800/40'
+                  }`}
+                >
+                  <p className="text-[10px] uppercase tracking-wider text-graphite-400">
+                    {t.subscriptions.plans[id].name}
+                  </p>
+                  <p className="mt-0.5 text-sm font-semibold text-white">
+                    {t.subscriptions.chatDaily(dailyY)}
+                  </p>
+                  <p className="text-[10px] text-graphite-400">
+                    {t.subscriptions.chatMonthly(dailyY * 30)}
+                  </p>
+                  <p className="mt-0.5 text-[10px] text-yume-200/80">
+                    {id === 'free'
+                      ? t.subscriptions.chatGiftFree
+                      : t.subscriptions.chatBreakdown(1, extraY)}
+                  </p>
+                  <p className="mt-0.5 text-[10px] text-graphite-400">
+                    {t.subscriptions.giftCapShort(giftChatCapY(id))}
+                  </p>
+                </div>
+              );
+            })}
+          </div>
+          <p className="mt-2 text-[11px] leading-relaxed text-graphite-500">
+            {t.subscriptions.chatYNote}
+          </p>
         </header>
 
         {/* Plans */}
@@ -148,11 +187,12 @@ export default function Subscription() {
             {PLAN_ORDER.map((id: PlanId) => {
               const p = PLANS[id];
               const copy = t.subscriptions.plans[id];
-              const price = planPriceY(id, period);
-              const monthly = planPriceY(id, 'month');
-              const weekly = planPriceY(id, 'week');
-              const save = period === 'month' ? weekly * 4 - monthly : 0;
-              const perDay = monthly / 30;
+              const price = p.prices[period];
+              const save =
+                period === 'month' ? p.prices.week * 4 - p.prices.month : 0;
+              const dailyY = dailyChatAllowanceY(id);
+              const monthlyY = dailyY * 30;
+              const extraY = subscriptionChatY(id);
               const isCurrent = plan === id;
               return (
                 <div
@@ -189,25 +229,42 @@ export default function Subscription() {
                   </div>
                   <p className="mt-1 text-xs text-graphite-400">{copy.tagline}</p>
 
+                  <div className="mt-3 rounded-xl border border-yume-400/20 bg-yume-500/10 px-3 py-2.5">
+                    <p className="text-[10px] uppercase tracking-wider text-yume-200/70">
+                      {t.subscriptions.chatIncluded}
+                    </p>
+                    <p className="mt-0.5 font-display text-xl font-bold text-white">
+                      {t.subscriptions.chatDaily(dailyY)}
+                    </p>
+                    <p className="mt-0.5 text-[11px] text-yume-100/80">
+                      {t.subscriptions.chatMonthly(monthlyY)}
+                    </p>
+                    {extraY > 0 && (
+                      <p className="mt-1 text-[11px] text-graphite-300">
+                        {t.subscriptions.chatBreakdown(1, extraY)}
+                      </p>
+                    )}
+                    <p className="mt-1 text-[11px] text-graphite-400">
+                      {t.subscriptions.giftCap(giftChatCapY(id))}
+                    </p>
+                  </div>
+
                   <div className="mt-4 flex items-baseline gap-1.5">
                     <span className="font-display text-3xl font-extrabold text-white">
                       {price}
                     </span>
                     <span className="text-sm text-graphite-400">
-                      {price === 0
-                        ? 'Y'
-                        : `Y / ${
-                            period === 'month'
-                              ? t.subscriptions.periodMonth.toLowerCase()
-                              : t.subscriptions.periodWeek.toLowerCase()
-                          }`}
+                      ₽ /{' '}
+                      {period === 'month'
+                        ? t.subscriptions.periodMonth.toLowerCase()
+                        : t.subscriptions.periodWeek.toLowerCase()}
                     </span>
                   </div>
-                  <p className="text-[11px] text-graphite-500 mt-1">
-                    {price === 0
-                      ? t.subscriptions.freeForever
-                      : t.subscriptions.perDay(perDay.toFixed(1))}
-                  </p>
+                  {price === 0 && (
+                    <p className="text-[11px] text-graphite-500 mt-1">
+                      {t.subscriptions.freeForever}
+                    </p>
+                  )}
                   {save > 0 && (
                     <p className="text-[11px] text-emerald-300 mt-1">
                       {t.subscriptions.monthSave(save)}
@@ -359,7 +416,12 @@ export default function Subscription() {
                   {t.subscriptions.plans[id].name}
                 </p>
                 <p className="mt-2 font-display text-2xl font-bold text-white">
-                  {t.subscriptions.chatGiftPerDay(chatGiftY(id))}
+                  {t.subscriptions.chatGiftPerDay(dailyChatAllowanceY(id))}
+                </p>
+                <p className="mt-1 text-[11px] text-graphite-500">
+                  {id === 'free'
+                    ? t.subscriptions.chatGiftFree
+                    : t.subscriptions.chatGiftBreakdown(1, subscriptionChatY(id))}
                 </p>
                 <p className="mt-1 text-[11px] text-graphite-500">
                   {t.subscriptions.budgetHint}
