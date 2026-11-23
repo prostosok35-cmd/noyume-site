@@ -112,6 +112,9 @@
 @layer base {
   html {
     scroll-behavior: smooth;
+    /* Подложка под обоями и в зоне overscroll: тёмная, в тон theme-color,
+       чтобы на телефоне не мелькала чёрная полоса. */
+    background-color: #0d0b12;
   }
   body {
     @apply bg-graphite-950 text-graphite-100 font-sans antialiased;

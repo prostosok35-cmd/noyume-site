@@ -30,12 +30,16 @@ export default function Background() {
   const baseGradient = BASE_GRADIENTS[settings.theme] ?? BASE_GRADIENTS.modern;
 
   return (
-    <div className="fixed inset-0 z-0 overflow-hidden">
+    /* Высота — самая большая версия экрана (lvh), а не текущая: пока на
+       телефоне прячется адресная строка, inset-0 меняет высоту слоя,
+       background-size: cover пересчитывает масштаб, и фон «зумится»,
+       дёргается, а внизу успевает мелькнуть чёрная полоса. */
+    <div className="pointer-events-none fixed inset-x-0 top-0 z-0 h-[100lvh] min-h-screen overflow-hidden bg-graphite-950">
       {/* Base gradient — для без-фона; для системного сезонного фона
           здесь рендерится его CSS-градиент (opacity/blur применять нельзя —
           они «съели» бы тёмную подложку, поэтому применяем к слою поверх). */}
       <div
-        className="absolute inset-0 transition-all duration-700"
+        className="absolute inset-0 transition-opacity duration-700"
         style={{
           background: isCss ? currentWallpaper.image : baseGradient,
           opacity: isCss ? settings.opacity / 100 : 1,
@@ -47,7 +51,7 @@ export default function Background() {
       {/* Wallpaper image */}
       {hasImage && (
         <div
-          className="absolute inset-0 transition-all duration-700"
+          className="absolute inset-0 transition-opacity duration-700"
           style={{
             backgroundImage: `url(${currentWallpaper.image})`,
             backgroundSize: 'cover',
