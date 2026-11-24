@@ -114,11 +114,11 @@ export default function GallerySection() {
                     <img
                       src={preview}
                       alt={row.prompt}
-                      className="max-h-72 w-full object-cover"
+                      className="max-h-[60vh] w-full object-contain"
                       loading="lazy"
                     />
                   ) : row.kind === 'video' && preview ? (
-                    <video src={preview} controls className="max-h-72 w-full" preload="metadata" />
+                    <video src={preview} controls className="max-h-[60vh] w-full object-contain" preload="metadata" />
                   ) : row.kind === 'audio' && preview ? (
                     <audio src={preview} controls className="w-full px-3" />
                   ) : (
