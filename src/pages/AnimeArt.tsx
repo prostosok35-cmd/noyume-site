@@ -8,8 +8,13 @@ import { useAdultMode } from '@/context/AdultModeContext';
 import ArtworkCard from '@/components/ArtworkCard';
 import GeneratedArtCard from '@/components/GeneratedArtCard';
 import SmartImage from '@/components/SmartImage';
-import { subscribeGenerations, type GeneratedArt } from '@/data/generations';
-import { fetchPublicGallery } from '@/services/userFiles';
+import {
+  getGenerations,
+  setGenerationFileId,
+  subscribeGenerations,
+  type GeneratedArt,
+} from '@/data/generations';
+import { fetchPublicGallery, type PublicGalleryItem } from '@/services/userFiles';
 import { buildFilename, downloadImage } from '@/utils/download';
 
 /** Категории галереи: общая лента, AI-работы, паки и арты персонажей. */
@@ -17,6 +22,34 @@ type FeedFilter = 'All' | 'AI' | 'Packs' | 'Characters';
 
 /** Больше работ лента не тянет: страница должна оставаться быстрой. */
 const FEED_LIMIT = 60;
+
+/** Старые записи не хранили id файла: связываем их с галереей по промпту и времени. */
+const GALLERY_LINK_WINDOW_MS = 15 * 60 * 1000;
+
+function linkLegacyGallery(items: readonly PublicGalleryItem[]): void {
+  const claimed = new Set<string>();
+  for (const item of items) {
+    const galleryTime = Date.parse(item.createdAt);
+    if (Number.isNaN(galleryTime)) continue;
+    let best: GeneratedArt | null = null;
+    let bestDelta = Number.POSITIVE_INFINITY;
+    for (const art of getGenerations()) {
+      if (art.fileId || art.kind !== item.kind || claimed.has(art.id)) continue;
+      if (art.prompt.trim() !== item.prompt.trim()) continue;
+      const localTime = Date.parse(art.createdAt);
+      if (Number.isNaN(localTime)) continue;
+      const delta = Math.abs(localTime - galleryTime);
+      if (delta <= GALLERY_LINK_WINDOW_MS && delta < bestDelta) {
+        best = art;
+        bestDelta = delta;
+      }
+    }
+    if (best) {
+      claimed.add(best.id);
+      setGenerationFileId(best.id, item.id);
+    }
+  }
+}
 
 type FeedItem =
   | { key: string; kind: 'ai'; art: GeneratedArt }
@@ -230,6 +263,9 @@ export default function AnimeArt() {
     fetchPublicGallery(adult)
       .then((items) => {
         if (!alive) return;
+        // Сначала склеиваем старые локальные записи с их файлами в галерее,
+        // иначе одна и та же работа видна дважды: с меткой и без неё.
+        linkLegacyGallery(items);
         setCommunity(
           items.map((item) => ({
             id: `gallery-${item.id}`,
@@ -240,6 +276,7 @@ export default function AnimeArt() {
             imageUrl: item.url,
             chargedY: 0,
             createdAt: item.createdAt,
+            fileId: item.id,
             fromGallery: true,
           })),
         );
@@ -254,9 +291,14 @@ export default function AnimeArt() {
 
   // Свои генерации + одобренные модерацией: свежие сверху, без дублей.
   const aiFeed = useMemo(() => {
+    const galleryFileIds = new Set(
+      community.map((item) => item.fileId).filter((id): id is string => Boolean(id)),
+    );
     const seen = new Set<string>();
     return [...community, ...generations]
       .filter((item) => {
+        // Одобренная работа уже есть в галерее — локальную копию не дублируем.
+        if (!item.fromGallery && item.fileId && galleryFileIds.has(item.fileId)) return false;
         if (!adult && item.rating === 'adult') return false;
         if (seen.has(item.imageUrl)) return false;
         seen.add(item.imageUrl);

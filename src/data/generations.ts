@@ -17,6 +17,8 @@ export interface GeneratedArt {
   imageUrl: string;
   chargedY: number;
   createdAt: string; // ISO
+  /** id строки user_files: по нему локальная работа склеивается с галереей. */
+  fileId?: string;
   /** Работа из публичной галереи (прошла модерацию), а не локальная лента. */
   fromGallery?: boolean;
 }
@@ -73,6 +75,28 @@ export function addGeneration(art: Omit<GeneratedArt, 'id' | 'createdAt'>): Gene
   }
   listeners.forEach((l) => l(store.items));
   return full;
+}
+
+/**
+ * Привязать локальную генерацию к строке user_files. Нужно, чтобы после
+ * одобрения не показывать одну и ту же работу дважды: копию из галереи и
+ * локальную копию с другим URL.
+ */
+export function setGenerationFileId(id: string, fileId: string): void {
+  let changed = false;
+  const items = store.items.map((item) => {
+    if (item.id !== id || item.fileId === fileId) return item;
+    changed = true;
+    return { ...item, fileId };
+  });
+  if (!changed) return;
+  store.items = items;
+  try {
+    window.localStorage.setItem(LS_FEED, JSON.stringify(store.items));
+  } catch {
+    /* квота localStorage не мешает дедупликации в памяти */
+  }
+  listeners.forEach((l) => l(store.items));
 }
 
 /** Очистка ленты из Настроек: сбрасывает и память, и localStorage. */

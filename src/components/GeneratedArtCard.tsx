@@ -52,10 +52,14 @@ export default function GeneratedArtCard({ art }: GeneratedArtCardProps) {
         </div>
       )}
       <div className="absolute top-2 left-2 flex gap-1.5">
-        {art.fromGallery && (
+        {art.fromGallery ? (
           <span className="rounded bg-yume-500/80 px-1.5 py-0.5 text-[10px] font-bold text-white">
             <ImageIcon size={9} className="mr-0.5 inline" />
             {t.feed.galleryBadge}
+          </span>
+        ) : (
+          <span className="rounded bg-graphite-950/80 px-1.5 py-0.5 text-[10px] font-bold text-graphite-200">
+            {t.feed.studioBadge}
           </span>
         )}
         {art.rating === 'adult' && adult && (

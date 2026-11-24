@@ -34,7 +34,7 @@ import {
   type StudioKind,
   type StudioModel,
 } from '@/services/aiModels';
-import { addGeneration } from '@/data/generations';
+import { addGeneration, setGenerationFileId } from '@/data/generations';
 import { providerErrorMessage } from '@/services/providerErrors';
 import { requestGallery, uploadUserMedia, type GalleryStatusValue } from '@/services/userFiles';
 import { downloadFile, mediaExtension } from '@/utils/download';
@@ -231,6 +231,7 @@ export default function Generate() {
     setGalleryState({ status: 'idle' });
     setBusy(true);
     busyRef.current = true;
+    let localArtId: string | null = null;
     try {
       let url: string;
       if (model.kind === 'image' || model.kind === 'image-edit') {
@@ -246,14 +247,14 @@ export default function Generate() {
         url = await generateSpeechViaProxy(model, prompt.trim(), voice.trim() || 'alloy');
       }
       if (model.kind === 'image') {
-        addGeneration({
+        localArtId = addGeneration({
           prompt: prompt.trim(),
           modelId: model.api_id,
           rating: model.rating,
           kind: 'image',
           imageUrl: url,
           chargedY: effectivePrice ?? 0,
-        });
+        }).id;
       }
       setMedia({
         kind: tool,
@@ -275,6 +276,7 @@ export default function Generate() {
           adult: model.rating === 'adult',
         });
         setSavedState({ status: 'saved', fileId: file.id });
+        if (localArtId) setGenerationFileId(localArtId, file.id);
       } catch (e2) {
         setSavedState({
           status: 'error',

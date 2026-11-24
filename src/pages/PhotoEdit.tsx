@@ -25,7 +25,7 @@ import {
   visibleStudioModels,
   type StudioModel,
 } from '@/services/aiModels';
-import { addGeneration } from '@/data/generations';
+import { addGeneration, setGenerationFileId } from '@/data/generations';
 import { providerErrorMessage } from '@/services/providerErrors';
 import { prepareImageUpload } from '@/utils/imageFile';
 import { loadWithQuietRetry } from '@/services/silentRetry';
@@ -172,7 +172,7 @@ export default function PhotoEdit() {
         model.api_id === 'image-gpt-v3.7' && nsfwStyle ? 'nsfw' : undefined,
       );
       setResult({ url, model: studioModelLabel(model), chargedY: priceY });
-      addGeneration({
+      const localArt = addGeneration({
         prompt: prompt.trim(),
         modelId: model.api_id,
         rating: model.rating,
@@ -191,6 +191,7 @@ export default function PhotoEdit() {
           adult: model.rating === 'adult',
         });
         setSavedFileId(row.id);
+        setGenerationFileId(localArt.id, row.id);
       } catch (e2) {
         setError(e2 instanceof Error ? e2.message : t.gen.unknownError);
       } finally {
