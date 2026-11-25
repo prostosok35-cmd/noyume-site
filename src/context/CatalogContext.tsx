@@ -34,6 +34,12 @@ import {
 
 const PAGE_SIZE = 1000;
 
+/** Сколько ждём первую загрузку каталога, прежде чем показать «нет связи». */
+const LOAD_TIMEOUT_MS = 15_000;
+
+/** Причина сбоя — от неё зависит подсказка на экране «нет связи». */
+export type ConnectionErrorKind = 'offline' | 'timeout' | 'network';
+
 /** Событие «каталог изменился» — админка шлёт его после каждой записи. */
 export const CATALOG_CHANGED_EVENT = 'noyume:catalog-changed';
 
@@ -130,6 +136,8 @@ interface CatalogData extends CatalogSnapshot {
   loading: boolean;
   /** Сообщение об ошибке сети БД (витрина при этом остаётся на статике). */
   error: string | null;
+  /** Тип сбоя: офлайн, таймаут или ответ сервера с ошибкой. */
+  errorKind: ConnectionErrorKind | null;
   /** Принудительно перечитать каталог (например, после правки в админке). */
   reload: () => void;
 }
@@ -146,6 +154,7 @@ const CatalogContext = createContext<CatalogData>({
   ...EMPTY,
   loading: true,
   error: null,
+  errorKind: null,
   reload: () => {},
 });
 
@@ -368,28 +377,56 @@ export function CatalogProvider({ children }: { children: ReactNode }) {
   const [snapshot, setSnapshot] = useState<CatalogSnapshot>(EMPTY);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [errorKind, setErrorKind] = useState<ConnectionErrorKind | null>(null);
   const [version, setVersion] = useState(0);
 
   useEffect(() => {
     let alive = true;
     setLoading(true);
 
+    const fail = (kind: ConnectionErrorKind, message: string) => {
+      if (!alive) return;
+      setError(message);
+      setErrorKind(kind);
+      setLoading(false);
+    };
+
+    // Телефон уже знает, что сети нет, — не заставляем ждать таймаут.
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      fail('offline', 'нет интернета');
+      return () => {
+        alive = false;
+      };
+    }
+
+    // Слабая сеть и VPN умеют держать запрос без ответа минутами: через
+    // 15 секунд показываем «нет связи» с кнопкой «Повторить». Поздний
+    // успешный ответ всё равно подхватится и сам уберёт этот экран.
+    const timer = window.setTimeout(() => {
+      fail('timeout', 'сервер не ответил вовремя');
+    }, LOAD_TIMEOUT_MS);
+
     loadCatalog()
       .then((next) => {
         if (!alive) return;
         setSnapshot(next);
         setError(null);
+        setErrorKind(null);
       })
       .catch((e) => {
         if (!alive) return;
         setError(e instanceof Error ? e.message : 'Ошибка загрузки каталога');
+        setErrorKind('network');
       })
       .finally(() => {
-        if (alive) setLoading(false);
+        if (!alive) return;
+        window.clearTimeout(timer);
+        setLoading(false);
       });
 
     return () => {
       alive = false;
+      window.clearTimeout(timer);
     };
   }, [version]);
 
@@ -416,8 +453,8 @@ export function CatalogProvider({ children }: { children: ReactNode }) {
   const reload = useCallback(() => setVersion((v) => v + 1), []);
 
   const value = useMemo<CatalogData>(
-    () => ({ ...snapshot, loading, error, reload }),
-    [snapshot, loading, error, reload],
+    () => ({ ...snapshot, loading, error, errorKind, reload }),
+    [snapshot, loading, error, errorKind, reload],
   );
 
   return <CatalogContext.Provider value={value}>{children}</CatalogContext.Provider>;

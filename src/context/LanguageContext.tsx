@@ -652,6 +652,16 @@ const dict = {
       sfxMech: 'Tactile',
       sfxArcade: 'Clicky',
     },
+    connection: {
+      title: 'No connection',
+      body:
+        'The site could not load its data. Check your internet — and turn off the VPN if it is on: VPNs often block access to the site.',
+      offlineHint: 'The device reports that there is no internet connection.',
+      timeoutHint: 'The server did not answer in time. This usually happens on a weak network or through a VPN.',
+      networkHint: 'The data server did not answer. The usual cause is a weak network or a VPN.',
+      retry: 'Try again',
+      retrying: 'Checking…',
+    },
     footer: {
       tagline: 'A personal anime-focused digital space.',
       rights: 'All rights reserved.',
@@ -1299,6 +1309,16 @@ const dict = {
       sfxSoft: 'Тихие',
       sfxMech: 'Тактильные',
       sfxArcade: 'Щелчковые',
+    },
+    connection: {
+      title: 'Нет связи',
+      body:
+        'Сайт не смог загрузить данные. Проверь интернет — и выключи VPN, если он включён: из-за VPN сайт часто не открывается.',
+      offlineHint: 'Телефон сообщает, что интернета нет.',
+      timeoutHint: 'Сервер не ответил вовремя. Обычно так бывает при слабой сети или включённом VPN.',
+      networkHint: 'Сервер данных не ответил. Обычно причина — слабая сеть или VPN.',
+      retry: 'Повторить',
+      retrying: 'Проверяю…',
     },
     footer: {
       tagline: 'Личное аниме-пространство.',

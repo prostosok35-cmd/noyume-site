@@ -12,6 +12,7 @@ import Footer from '@/components/Footer';
 import AppearancePanel from '@/components/AppearancePanel';
 import ThemeChrome from '@/components/ThemeChrome';
 import AgeGate from '@/components/AgeGate';
+import ConnectionScreen from '@/components/ConnectionScreen';
 import { useReveal } from '@/hooks/useReveal';
 import Home from '@/pages/Home';
 import AnimeArt from '@/pages/AnimeArt';
@@ -80,6 +81,7 @@ function AppContent() {
 
   return (
     <>
+      <ConnectionScreen />
       <Background />
       <ThemeChrome onOpenAppearance={() => setAppearanceOpen(true)} />
       <AgeGate />
